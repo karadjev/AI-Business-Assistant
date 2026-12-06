@@ -6,6 +6,7 @@ import (
 
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/specialists"
 )
 
 func teamRoutes(register func(string, string, func(http.ResponseWriter, *http.Request, auth.Session)), base string,
@@ -14,6 +15,7 @@ func teamRoutes(register func(string, string, func(http.ResponseWriter, *http.Re
 	service := organizations.Service{Pool: identity.Pool}
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/team"}, {"GET", "/workspace-usage"}, {"POST", "/team"}, {"GET", "/commercial"}, {"PUT", "/commercial"},
+		{"GET", "/agent-marketplace"}, {"POST", "/agent-marketplace"},
 	} {
 		register(route.method, base+route.path, func(w http.ResponseWriter, r *http.Request, session auth.Session) {
 			if err := identity.Limit(r.Context(), "workspace:"+session.User.ID, 30, time.Minute); err != nil {
@@ -23,7 +25,28 @@ func teamRoutes(register func(string, string, func(http.ResponseWriter, *http.Re
 			var result any
 			var err error
 			org := r.PathValue("id")
-			if route.path == "/commercial" {
+			if route.path == "/agent-marketplace" {
+				if err = service.AuthorizeMarketplace(r.Context(), session, org); err != nil {
+					fail(w, r, err)
+					return
+				}
+				if r.Method == "GET" {
+					writeJSON(w, 200, specialists.AgentMarketplace())
+					return
+				}
+				var input struct {
+					ProductCodes []string `json:"product_codes"`
+				}
+				if !decode(w, r, &input) {
+					return
+				}
+				quote, ok := specialists.AgentQuote(input.ProductCodes)
+				if !ok {
+					fail(w, r, auth.Failure(422, "VALIDATION_ERROR", "Проверьте список выбранных агентов"))
+					return
+				}
+				result = quote
+			} else if route.path == "/commercial" {
 				var change *organizations.CommercialSettings
 				if r.Method == "PUT" {
 					change = new(organizations.CommercialSettings)

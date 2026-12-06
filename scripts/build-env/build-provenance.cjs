@@ -2,7 +2,7 @@ const {spawnSync} = require('node:child_process');
 const {createHash} = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const {digest, verify} = require('./artifacts.cjs');
+const {assertNoE01, digest, verify} = require('./artifacts.cjs');
 
 const web = fs.realpathSync(process.env.ABA_WEB_ROOT ?? '/apps/web');
 const source = fs.realpathSync(process.env.ABA_WEB_SOURCE ?? '/web-source');
@@ -11,8 +11,10 @@ const contains = (parent, child) => {
   const relative = path.relative(parent, child);
   return relative === '' || relative !== '..' && !relative.startsWith('..' + path.sep);
 };
-if ([web, source].some(directory => contains(directory, evidence) || contains(evidence, directory))) {
-  throw Error('build evidence requires a separate directory');
+for (const [first, second] of [[web, source], [web, evidence], [source, evidence]]) {
+  if (contains(first, second) || contains(second, first)) {
+    throw Error('source, build workspace, and evidence require separate directories');
+  }
 }
 
 const dir = fs.mkdtempSync(path.join(evidence, 'build.'));
@@ -40,17 +42,21 @@ const record = () => {
   fs.renameSync(pending, receiptPath);
 };
 record();
+const lock = path.join(web, 'node_modules/.aba-build.lock');
+let locked = false;
 try {
   if (declaredCommit && (!isCommit(declaredCommit) || (isCommit(head) && declaredCommit !== head))) {
     throw Error('invalid or mismatched build commit');
   }
-  // An earlier runtime may be stale when rebuilding after a source edit.
-  // An E01 refusal is different: preserve that workspace instead of building over it.
+  // The runner owns its workspace across compilation, staging and proof creation.
   try {
-    verify(web, source);
+    fs.mkdirSync(lock);
   } catch (error) {
-    if (error.message === 'standalone changed: E01 directory present') throw error;
+    if (error.code === 'EEXIST') throw Error('build workspace is locked; use an exclusive workspace');
+    throw error;
   }
+  locked = true;
+  assertNoE01(web);
   receipt.sourceSHA256 = digest(source);
   for (const [program, ...args] of steps) {
     if (args.at(-1) === 'record') {
@@ -78,5 +84,9 @@ try {
   process.exitCode = 42;
 } finally {
   receipt.finishedAt = new Date().toISOString();
-  record();
+  try {
+    record();
+  } finally {
+    if (locked) fs.rmdirSync(lock);
+  }
 }

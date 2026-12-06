@@ -101,6 +101,13 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 	noCSRF := owner
 	noCSRF.csrf = ""
 	expect(request(noCSRF, "PUT", "/commercial", configure), 403, "CSRF")
+	financeOnly := body{"product_codes": []string{"FINANCE"}}
+	expect(request(owner, "GET", "/agent-marketplace", nil), 200, `"code":"BUSINESS_MANAGER"`)
+	expect(request(owner, "POST", "/agent-marketplace", financeOnly), 200, `"monthly_total_kopecks":299000`)
+	expect(request(foreign, "GET", "/agent-marketplace", nil), 403, "FORBIDDEN")
+	expect(request(foreign, "POST", "/agent-marketplace", financeOnly), 403, "FORBIDDEN")
+	expect(request(noCSRF, "POST", "/agent-marketplace", financeOnly), 403, "CSRF")
+	expect(request(owner, "POST", "/agent-marketplace", body{"product_codes": []string{"FINANCE", "FINANCE"}}), 422, "VALIDATION_ERROR")
 	expect(request(owner, "PUT", "/commercial", configure), 200, `"plan_code":"custom"`)
 	expect(request(owner, "PUT", "/commercial", configure), 409, "VERSION_CONFLICT")
 

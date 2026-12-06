@@ -377,8 +377,31 @@
         "operationId": "requestPasswordReset",
         "summary": "Запросить восстановление пароля без раскрытия существования аккаунта",
         "security": [],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["email"], "properties": {"email": {"type": "string", "format": "email", "maxLength": 254}}}}}},
-        "responses": {"202": {"description": "Общий ответ принят"}}
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Общий ответ принят"
+          }
+        }
       }
     },
     "/api/v1/auth/password-reset/confirm": {
@@ -386,8 +409,37 @@
         "operationId": "confirmPasswordReset",
         "summary": "Одноразово сменить пароль и отозвать существующие сессии",
         "security": [],
-        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object", "required": ["token", "password"], "properties": {"token": {"type": "string", "minLength": 43, "maxLength": 43}, "password": {"type": "string", "minLength": 12, "maxLength": 128}}}}}},
-        "responses": {"204": {"description": "Пароль изменён"}}
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "token",
+                  "password"
+                ],
+                "properties": {
+                  "token": {
+                    "type": "string",
+                    "minLength": 43,
+                    "maxLength": 43
+                  },
+                  "password": {
+                    "type": "string",
+                    "minLength": 12,
+                    "maxLength": 128
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Пароль изменён"
+          }
+        }
       }
     },
     "/api/v1/auth/verify-email": {
@@ -13541,6 +13593,224 @@
           }
         }
       }
+    },
+    "/api/v1/organizations/{id}/agent-marketplace": {
+      "get": {
+        "operationId": "listAgentMarketplace",
+        "summary": "Показать продукты и цены в рублях за месяц",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentMarketplace"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется вход",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Требуются права владельца",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Некорректный идентификатор организации",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Превышен лимит запросов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Сервис временно недоступен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "quoteAgentMarketplace",
+        "summary": "Рассчитать месячную стоимость выбранных агентов",
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "name": "X-CSRF-Token",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Успех",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentMarketplaceQuote"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Некорректное тело запроса",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется вход",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Требуются права владельца",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Некорректный идентификатор организации",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Превышен лимит запросов",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Сервис временно недоступен",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Неизвестный или повторный код продукта",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "product_codes"
+                ],
+                "properties": {
+                  "product_codes": {
+                    "type": "array",
+                    "maxItems": 7,
+                    "uniqueItems": true,
+                    "items": {
+                      "$ref": "#/components/schemas/AgentMarketplaceProductCode"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -17536,6 +17806,89 @@
           },
           "synthetic": {
             "type": "boolean"
+          }
+        }
+      },
+      "AgentMarketplaceProductCode": {
+        "type": "string",
+        "enum": [
+          "CUSTOMER_SUPPORT",
+          "SALES",
+          "INVENTORY",
+          "MARKETING",
+          "FINANCE",
+          "ANALYTICS",
+          "BUSINESS_MANAGER"
+        ]
+      },
+      "AgentMarketplaceProduct": {
+        "type": "object",
+        "required": [
+          "agent_id",
+          "code",
+          "monthly_price_kopecks"
+        ],
+        "properties": {
+          "agent_id": {
+            "type": "string"
+          },
+          "code": {
+            "$ref": "#/components/schemas/AgentMarketplaceProductCode"
+          },
+          "monthly_price_kopecks": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "AgentMarketplace": {
+        "type": "object",
+        "required": [
+          "currency",
+          "products"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "RUB"
+            ]
+          },
+          "products": {
+            "type": "array",
+            "maxItems": 7,
+            "items": {
+              "$ref": "#/components/schemas/AgentMarketplaceProduct"
+            }
+          }
+        }
+      },
+      "AgentMarketplaceQuote": {
+        "type": "object",
+        "required": [
+          "currency",
+          "products",
+          "monthly_total_kopecks"
+        ],
+        "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "RUB"
+            ]
+          },
+          "products": {
+            "type": "array",
+            "maxItems": 7,
+            "items": {
+              "$ref": "#/components/schemas/AgentMarketplaceProduct"
+            }
+          },
+          "monthly_total_kopecks": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
           }
         }
       }

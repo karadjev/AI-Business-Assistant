@@ -51,3 +51,23 @@ func (s Service) Commercial(ctx context.Context, session auth.Session, org strin
 	}
 	return result, nil
 }
+
+// AuthorizeMarketplace uses the same owner scope as commercial settings.
+func (s Service) AuthorizeMarketplace(ctx context.Context, session auth.Session, org string) error {
+	if !ValidID(org) {
+		return auth.Failure(404, "NOT_FOUND", "Организация не найдена")
+	}
+	tx, err := s.transaction(ctx, session, org)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var owner bool
+	if err := tx.QueryRow(ctx, "SELECT platform.has_membership($1,true)", org).Scan(&owner); err != nil {
+		return teamError(err)
+	}
+	if !owner {
+		return auth.Failure(403, "FORBIDDEN", "Раздел доступен владельцу организации")
+	}
+	return nil
+}

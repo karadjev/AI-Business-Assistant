@@ -1,6 +1,7 @@
 function catalogMethods(path:string):string[]|undefined{
  const root="v1/organizations/[0-9a-f-]{36}";
  if(new RegExp(`^${root}/commercial$`).test(path))return ["GET","PUT"];
+ if(new RegExp(`^${root}/agent-marketplace$`).test(path))return ["GET","POST"];
  if(new RegExp(`^${root}/team$`).test(path))return ["GET","POST"];
  if(new RegExp(`^${root}/workspace-usage$`).test(path))return ["GET"];
  if(new RegExp(`^${root}/inbox$`).test(path))return ["GET","POST"];
