@@ -17,7 +17,7 @@ func main() {
 
 func run() error {
 	if len(os.Args) != 3 {
-		return fmt.Errorf("usage: ingush-lookup <reviewed TSV file> <lemma>")
+		return fmt.Errorf("usage: ingush-lookup <reviewed TSV file> <word>")
 	}
 	file, err := os.Open(os.Args[1])
 	if err != nil {
@@ -28,13 +28,14 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	items := lexicon[ingush.NormalizeToken(os.Args[2])]
+	items := lexicon.Lookup(os.Args[2])
 	if items == nil {
 		items = []ingush.Entry{}
 	}
 	return json.NewEncoder(os.Stdout).Encode(struct {
-		Source string         `json:"source"`
-		Rows   int            `json:"dataset_rows"`
-		Items  []ingush.Entry `json:"matches"`
-	}{ingush.Source, ingush.Rows, items})
+		Source   string                `json:"source"`
+		Rows     int                   `json:"dataset_rows"`
+		Items    []ingush.Entry        `json:"matches"`
+		Variants []ingush.ClassVariant `json:"class_variant_matches,omitempty"`
+	}{ingush.Source, ingush.Rows, items, lexicon.LookupClassVariants(os.Args[2])})
 }

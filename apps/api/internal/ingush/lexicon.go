@@ -23,9 +23,26 @@ type Entry struct {
 	Rank  int    `json:"rank"`
 }
 
-type Lexicon map[string][]Entry
+type ClassVariant struct {
+	Entry
+	Form        string `json:"form"`
+	Occurrences int    `json:"occurrences"`
+}
 
-func Load(input io.Reader) (Lexicon, error) {
+type Lexicon struct {
+	lemmas   map[string][]Entry
+	variants map[string][]ClassVariant
+}
+
+func (l *Lexicon) Lookup(token string) []Entry {
+	return l.lemmas[NormalizeToken(token)]
+}
+
+func (l *Lexicon) LookupClassVariants(token string) []ClassVariant {
+	return l.variants[NormalizeToken(token)]
+}
+
+func Load(input io.Reader) (*Lexicon, error) {
 	data, err := io.ReadAll(io.LimitReader(input, 8<<20))
 	if err != nil {
 		return nil, err
@@ -37,10 +54,12 @@ func Load(input io.Reader) (Lexicon, error) {
 	csvReader := csv.NewReader(bytes.NewReader(data))
 	csvReader.Comma = '\t'
 	header, err := csvReader.Read()
-	if err != nil || len(header) < 3 || header[0] != "rank" || header[1] != "lemma" || header[2] != "pos" {
+	const classVariantsColumn = 14
+	if err != nil || len(header) != classVariantsColumn+1 || header[0] != "rank" || header[1] != "lemma" ||
+		header[2] != "pos" || header[classVariantsColumn] != "class_variants" {
 		return nil, errors.New("invalid PaydaDosh header")
 	}
-	lexicon := make(Lexicon, Rows)
+	lexicon := &Lexicon{lemmas: make(map[string][]Entry, Rows), variants: make(map[string][]ClassVariant)}
 	for count := 0; ; count++ {
 		row, err := csvReader.Read()
 		if err == io.EOF && count == Rows {
@@ -54,8 +73,28 @@ func Load(input io.Reader) (Lexicon, error) {
 		if err != nil || rank != count+1 || lemma == "" || row[2] == "" {
 			return nil, errors.New("invalid PaydaDosh rank, lemma or tag")
 		}
-		lexicon[lemma] = append(lexicon[lemma], Entry{Lemma: row[1], POS: row[2], Rank: rank})
+		entry := Entry{Lemma: row[1], POS: row[2], Rank: rank}
+		lexicon.lemmas[lemma] = append(lexicon.lemmas[lemma], entry)
+		if err = lexicon.addClassVariants(entry, row[classVariantsColumn]); err != nil {
+			return nil, err
+		}
 	}
+}
+
+func (l *Lexicon) addClassVariants(entry Entry, field string) error {
+	if field == "" {
+		return nil
+	}
+	for _, value := range strings.Split(field, ", ") {
+		form, rawCount, found := strings.Cut(value, ":")
+		token := NormalizeToken(form)
+		count, err := strconv.Atoi(rawCount)
+		if !found || token == "" || err != nil || count <= 0 {
+			return errors.New("invalid PaydaDosh class variant")
+		}
+		l.variants[token] = append(l.variants[token], ClassVariant{Entry: entry, Form: form, Occurrences: count})
+	}
+	return nil
 }
 
 func NormalizeToken(text string) string {
