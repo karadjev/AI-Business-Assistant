@@ -53,8 +53,8 @@ func run() error {
 	if len(os.Args) == 6 && os.Args[1] == "tasnima" {
 		return seedTasnima(ctx, c, os.Args[2], os.Args[3], os.Args[4], os.Args[5])
 	}
-	if len(os.Args) == 3 && os.Args[1] == "demo" {
-		return seedDemo(ctx, c, os.Args[2])
+	if (len(os.Args) == 3 || len(os.Args) == 4) && os.Args[1] == "demo" {
+		return seedDemo(ctx, c, os.Args[2], os.Args[3:]...)
 	}
 	if len(os.Args) == 3 && os.Args[1] == "catalog-scale" {
 		org := os.Args[2]

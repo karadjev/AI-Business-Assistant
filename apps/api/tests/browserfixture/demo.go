@@ -29,7 +29,18 @@ func demoID(run, label string) string {
 const dzortDemoName = "Дзорт Групп · SYNTHETIC · Электроника"
 const legacyElectronicsDemoName = "SYNTHETIC · Электроника · демонстрация"
 
-func seedDemo(ctx context.Context, c *pgx.Conn, run string) error {
+func seedDemo(ctx context.Context, c *pgx.Conn, run string, names ...string) error {
+	name := dzortDemoName
+	if len(names) == 1 {
+		switch names[0] {
+		case "dzort-ruslan":
+			name = "Дзорт Руслан · SYNTHETIC"
+		case "installment":
+			name = "Сценарий рассрочки · SYNTHETIC"
+		default:
+			return fmt.Errorf("unknown synthetic demo")
+		}
+	}
 	if !organizations.ValidID(run) {
 		return fmt.Errorf("demo requires a synthetic run UUID")
 	}
@@ -59,11 +70,11 @@ func seedDemo(ctx context.Context, c *pgx.Conn, run string) error {
 			return e
 		}
 	}
-	if _, e = tx.Exec(ctx, `INSERT INTO platform.organizations(id,name,is_test) VALUES($1,$2,true) ON CONFLICT DO NOTHING`, org, dzortDemoName); e != nil {
+	if _, e = tx.Exec(ctx, `INSERT INTO platform.organizations(id,name,is_test) VALUES($1,$2,true) ON CONFLICT DO NOTHING`, org, name); e != nil {
 		return e
 	}
 	var safe bool
-	if e = tx.QueryRow(ctx, `SELECT is_test AND name IN ($2,$3) FROM platform.organizations WHERE id=$1`, org, dzortDemoName, legacyElectronicsDemoName).Scan(&safe); e != nil || !safe {
+	if e = tx.QueryRow(ctx, `SELECT is_test AND name IN ($2,$3) FROM platform.organizations WHERE id=$1`, org, name, legacyElectronicsDemoName).Scan(&safe); e != nil || !safe {
 		return fmt.Errorf("demo scope mismatch")
 	}
 	for role, u := range users {
