@@ -65,12 +65,20 @@ func execute() error {
 		return err
 	}
 	identity := auth.New(database.Pool, authConfig)
+	handler := httpapi.NewHandlerWithChannels(database, log, cfg.RequestTimeout, cfg.MaxBodyBytes, identity,
+		agentConfig, agent.NewProvider(agentConfig), telegramConfig, whatsappConfig, instagramConfig)
+	paymentKey, err := config.LoadTestPaymentKey(os.Getenv("ABA_TEST_PAYMENT_KEY_HEX"), cfg.Environment)
+	if err != nil {
+		log.Error("test_payment_configuration_invalid")
+		return err
+	}
+	handler = httpapi.WithTestPayments(handler, identity, paymentKey)
 	listener, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		log.Error("listener_failed")
 		return err
 	}
-	server := &http.Server{Handler: httpapi.NewHandlerWithChannels(database, log, cfg.RequestTimeout, cfg.MaxBodyBytes, identity, agentConfig, agent.NewProvider(agentConfig), telegramConfig, whatsappConfig, instagramConfig), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: cfg.RequestTimeout + time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: cfg.RequestTimeout + time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	log.Info("api_started", "address", listener.Addr().String(), "api_version", "v1")
 	if err = run.Serve(ctx, server, listener, cfg.ShutdownTimeout, log); err != nil {
 		log.Error("api_shutdown_failed")

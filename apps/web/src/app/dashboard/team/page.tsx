@@ -11,11 +11,11 @@ export default async function Page({searchParams}:{searchParams:Promise<{org?:st
  const org=id?list.find(item=>item.id===id):list[0];
  if(!org||org.role!=="owner")return <main id="main" tabIndex={-1} className="team-workspace"><PageIntro title="Сотрудники и ресурсы"/><p>Выберите организацию, где у вас есть права владельца.</p><Link href="/dashboard/organizations">Организации</Link></main>;
  const path=`organizations/${org.id}`;
- const [team,usage,commercial,marketplace]=await Promise.all([request(path+"/team"),request(path+"/workspace-usage"),request(path+"/commercial"),request(path+"/agent-marketplace")]);
+ const [team,usage,commercial,marketplace,billing]=await Promise.all([request(path+"/team"),request(path+"/workspace-usage"),request(path+"/commercial"),request(path+"/agent-marketplace"),org.is_test?request(path+"/agent-billing"):null]);
  const usageData=usage.ok?await usage.json():null;
  return <main id="main" tabIndex={-1} className="team-workspace"><PageIntro title="Сотрудники и ресурсы"/>
   {team.ok&&usageData?<OrganizationTeam key={org.id} org={org.id} team={await team.json()} usage={usageData}/>:<p role="alert">Не удалось загрузить данные организации.</p>}
   {commercial.ok?<CommercialPlan key={org.id} org={org.id} state={await commercial.json()} legacyStaffLimit={usageData?.staff_limit}/>:<p role="alert">Тариф и лимиты временно недоступны.</p>}
-  {marketplace.ok?<AgentMarketplace key={org.id} org={org.id} marketplace={await marketplace.json()}/>:<p role="alert">Маркетплейс временно недоступен.</p>}
+  {marketplace.ok?<AgentMarketplace key={org.id} org={org.id} marketplace={await marketplace.json()} billing={billing?.ok?await billing.json():null}/>:<p role="alert">Маркетплейс временно недоступен.</p>}
  </main>;
 }

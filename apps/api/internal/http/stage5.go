@@ -31,7 +31,7 @@ func stage5Routes(register func(string, string, func(http.ResponseWriter, *http.
 			fail(w, r, e)
 			return
 		}
-		o, e := (organizations.Service{Pool: identity.Pool}).CreateTest(r.Context(), session, in.Name)
+		o, e := (organizations.Service{Pool: identity.Pool}).CreateCheckoutTest(r.Context(), session, in.Name)
 		if e != nil {
 			fail(w, r, e)
 			return

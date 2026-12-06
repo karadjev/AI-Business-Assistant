@@ -1,10 +1,18 @@
 "use client";
 
-import {useState,type FormEvent} from "react";
+import {useRef,useState,type FormEvent} from "react";
 import {csrf} from "./IdentityForm";
 
 type Product = {agent_id:string;code:string;monthly_price_kopecks:number};
 export type Marketplace = {currency:string;products:Product[]};
+type Invoice = {
+  id:string; amount:number; refunded:number; status:"pending"|"paid"|"partially_refunded"|"refunded";
+  created_at:string; lines:{product_code:string; ends_at:string|null}[];
+};
+type Billing = {auto_renew:boolean; active_products:string[]; invoices:Invoice[]};
+const invoiceStatus = {
+  pending:"Ожидает тестового платежа", paid:"Оплачен", partially_refunded:"Частичный возврат", refunded:"Возвращён",
+};
 const names:Record<string,string> = {
   CUSTOMER_SUPPORT:"Поддержка клиентов",
   SALES:"Продажи",
@@ -15,14 +23,53 @@ const names:Record<string,string> = {
   BUSINESS_MANAGER:"Управление бизнесом",
 };
 
-export function AgentMarketplace({org,marketplace}:{org:string;marketplace:Marketplace}) {
+export function AgentMarketplace({org,marketplace,billing}:{org:string;marketplace:Marketplace;billing:Billing|null}) {
+  const [history,setHistory] = useState(billing);
+  const retry = useRef<{selection:string;key:string}|null>(null);
   const [total,setTotal] = useState<number|null>(null);
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
-  const money = new Intl.NumberFormat("ru-RU",{style:"currency",currency:marketplace.currency,maximumFractionDigits:0});
+  const money = new Intl.NumberFormat("ru-RU",{style:"currency",currency:marketplace.currency,maximumFractionDigits:2});
+  async function billingRequest(command?:Record<string,unknown>) {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch(`/api/v1/organizations/${org}/agent-billing`,{
+        method:command?"POST":"GET",
+        headers:command?{"Content-Type":"application/json","X-CSRF-Token":csrf()}:undefined,
+        body:command?JSON.stringify(command):undefined,
+        signal:AbortSignal.timeout(8000),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error?.message??"Счета временно недоступны.");
+      if (command?.action==="invoice") {
+        retry.current = null;
+        setHistory(current=>({...result,invoices:[
+          ...result.invoices,...(current?.invoices??[]).filter(invoice=>!result.invoices.some((created:Invoice)=>created.id===invoice.id)),
+        ]}));
+      } else {
+        setHistory(result);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error?reason.message:"Счета временно недоступны.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function quote(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const product_codes = new FormData(event.currentTarget).getAll("agent");
+    const product_codes = new FormData(event.currentTarget).getAll("agent").map(String);
+    if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value")==="invoice") {
+      if (!product_codes.length) {
+        setError("Выберите хотя бы одного агента.");
+        return;
+      }
+      const selection = product_codes.join(",");
+      if (retry.current?.selection!==selection) retry.current={selection,key:crypto.randomUUID()};
+      await billingRequest({action:"invoice",product_codes,request_key:retry.current.key});
+      return;
+    }
     setBusy(true);
     setError("");
     setTotal(null);
@@ -52,10 +99,28 @@ export function AgentMarketplace({org,marketplace}:{org:string;marketplace:Marke
           <label><input type="checkbox" name="agent" value={product.code}/> {names[product.code]??product.code}
             {" · "}{money.format(product.monthly_price_kopecks/100)} в месяц</label>
         </div>)}
-        <button type="submit">{busy?"Расчёт…":"Рассчитать стоимость"}</button>
+        <button type="submit">{busy?"Подождите…":"Рассчитать стоимость"}</button>
+        {history&&<button type="submit" value="invoice">Выставить тестовый счёт</button>}
       </fieldset>
     </form>
     {total!==null&&<p role="status">Стоимость в месяц {money.format(total/100)}</p>}
+    {history&&<section aria-label="Тестовые счета">
+      <h3>Тестовые счета</h3>
+      <p>Доступны сейчас {history.active_products.map(code=>names[code]??code).join(", ")||"нет активных агентов"}</p>
+      <button type="button" disabled={busy} onClick={()=>void billingRequest()}>Обновить счета</button>
+      {history.invoices.some(invoice=>invoice.status==="paid"||invoice.status==="partially_refunded")&&
+        <button type="button" disabled={busy} onClick={()=>void billingRequest({action:"renewal",auto_renew:!history.auto_renew})}>
+          {history.auto_renew?"Отменить автопродление":"Разрешить автопродление"}
+        </button>}
+      <ul>{history.invoices.map(invoice=><li key={invoice.id}>
+        {new Intl.DateTimeFormat("ru-RU").format(new Date(invoice.created_at))} · {invoiceStatus[invoice.status]} · {money.format(invoice.amount/100)}
+        {invoice.refunded>0&&<span> · возврат {money.format(invoice.refunded/100)}</span>}
+        <ul>{invoice.lines.map(line=><li key={line.product_code}>
+          {names[line.product_code]??line.product_code}
+          {line.ends_at&&invoice.status!=="refunded"&&<span> · до {new Intl.DateTimeFormat("ru-RU").format(new Date(line.ends_at))}</span>}
+        </li>)}</ul>
+      </li>)}</ul>
+    </section>}
     {error&&<p role="alert">{error}</p>}
   </section>;
 }

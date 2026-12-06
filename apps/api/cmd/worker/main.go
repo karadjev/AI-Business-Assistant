@@ -14,6 +14,7 @@ import (
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/costcontrol"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/instagram"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/orders"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/db"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/logging"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/telegram"
@@ -91,6 +92,12 @@ func execute() error {
 	}
 	cleanup := catalog.Service{Pool: database.Pool}
 	reservations := orders.Service{Pool: database.Pool}
+	paymentKey, err := config.LoadTestPaymentKey(os.Getenv("ABA_TEST_PAYMENT_KEY_HEX"), cfg.Environment)
+	if err != nil {
+		log.Error("test_payment_configuration_invalid")
+		return err
+	}
+	paymentProof := config.TestPaymentProof(paymentKey)
 	lastCleanup := time.Time{}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -101,6 +108,11 @@ func execute() error {
 			return nil
 		case <-ticker.C:
 			job, cancel := context.WithTimeout(ctx, 8*time.Second)
+			if len(paymentKey) != 0 {
+				if _, err := organizations.PollTestPayment(job, database.Pool, paymentProof); err != nil && ctx.Err() == nil {
+					log.Warn("test_payment_poll_unavailable")
+				}
+			}
 			if time.Since(lastCleanup) > time.Minute {
 				if _, err := cleanup.Cleanup(job, catalog.WorkerProof(ac.RetentionKey())); err != nil {
 					log.Warn("catalog_cleanup_unavailable")

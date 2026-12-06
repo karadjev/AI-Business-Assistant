@@ -63,7 +63,7 @@ func TestDatabaseAndMigrations(t *testing.T) {
 	if e = migrate.Run(ctx, migrationDSN, "up"); e != nil {
 		t.Fatal(e)
 	}
-	t.Run("instagram-schema-up", func(t *testing.T) { testInstagramSchemaStage22(t, conn, ctx, 41) })
+	t.Run("instagram-schema-up", func(t *testing.T) { testInstagramSchemaStage22(t, conn, ctx, db.SchemaVersion) })
 	if e = migrate.Run(ctx, migrationDSN, "up"); e != nil {
 		t.Fatal("repeat up failed", e)
 	}
@@ -87,6 +87,9 @@ func TestDatabaseAndMigrations(t *testing.T) {
 	}
 	if _, e = database.Pool.Exec(ctx, `CREATE TABLE platform.forbidden (id integer)`); e == nil {
 		t.Fatal("runtime can perform DDL")
+	}
+	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
+		t.Fatal("agent billing schema down", e)
 	}
 	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
 		t.Fatal("channel consent schema down", e)
@@ -271,7 +274,7 @@ func TestDatabaseAndMigrations(t *testing.T) {
 	if e = migrate.Run(ctx, migrationDSN, "up"); e != nil {
 		t.Fatal(e)
 	}
-	t.Run("instagram-schema-reapply", func(t *testing.T) { testInstagramSchemaStage22(t, conn, ctx, 41) })
+	t.Run("instagram-schema-reapply", func(t *testing.T) { testInstagramSchemaStage22(t, conn, ctx, db.SchemaVersion) })
 	testIdentity(t, database, conn, ctx)
 	testCatalog(t, database, conn, ctx)
 	testStage5(t, database, conn, ctx)
@@ -299,28 +302,19 @@ func TestDatabaseAndMigrations(t *testing.T) {
 	if e = conn.QueryRow(ctx, snapshot).Scan(&before); e != nil {
 		t.Fatal(e)
 	}
-	// Remove unused workshop migrations and the password-reset migration first.
-	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
-		t.Fatalf("empty manager schema rollback: %v", e)
+	rollbackTo := func(version int) {
+		t.Helper()
+		for from := db.SchemaVersion; from > version; from-- {
+			if err := migrate.Run(ctx, migrationDSN, "down"); err != nil {
+				t.Fatalf("rollback %d to %d: %v", from, from-1, err)
+			}
+			var actual int
+			if err := conn.QueryRow(ctx, "SELECT version FROM platform.service_metadata WHERE singleton").Scan(&actual); err != nil || actual != from-1 {
+				t.Fatalf("rollback version=%d, want=%d: %v", actual, from-1, err)
+			}
+		}
 	}
-	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
-		t.Fatalf("empty marketing schema rollback: %v", e)
-	}
-	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
-		t.Fatalf("empty finance schema rollback: %v", e)
-	}
-	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
-		t.Fatalf("empty delegation schema rollback: %v", e)
-	}
-	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
-		t.Fatalf("empty workshop schema rollback: %v", e)
-	}
-	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
-		t.Fatalf("password-reset schema rollback: %v", e)
-	}
-	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
-		t.Fatalf("additive vehicle-service schema rollback: %v", e)
-	}
+	rollbackTo(29)
 	if e = migrate.Run(ctx, migrationDSN, "down"); e == nil {
 		t.Fatal("populated draft history rollback allowed")
 	}
@@ -334,24 +328,7 @@ func TestDatabaseAndMigrations(t *testing.T) {
 	t.Run("stage262-industry", func(t *testing.T) { testStage262Industry(t, database, conn, ctx) })
 	t.Run("stage262-service-closure", func(t *testing.T) { testStage262ServiceClosure(t, database, conn, ctx) })
 	testAudit8A(t, database, conn, ctx)
-	if err := migrate.Run(ctx, migrationDSN, "down"); err != nil {
-		t.Fatalf("empty manager schema rollback: %v", err)
-	}
-	if err := migrate.Run(ctx, migrationDSN, "down"); err != nil {
-		t.Fatalf("empty marketing schema rollback: %v", err)
-	}
-	if err := migrate.Run(ctx, migrationDSN, "down"); err != nil {
-		t.Fatalf("empty finance schema rollback: %v", err)
-	}
-	if err := migrate.Run(ctx, migrationDSN, "down"); err != nil {
-		t.Fatalf("empty delegation schema rollback: %v", err)
-	}
-	if err := migrate.Run(ctx, migrationDSN, "down"); err != nil {
-		t.Fatalf("empty workshop schema rollback: %v", err)
-	}
-	if err := migrate.Run(ctx, migrationDSN, "down"); err != nil {
-		t.Fatalf("password-reset rollback: %v", err)
-	}
+	rollbackTo(30)
 	if err := migrate.Run(ctx, migrationDSN, "down"); err == nil {
 		t.Fatal("vehicle-service capability rollback should refuse when profile data exists")
 	}

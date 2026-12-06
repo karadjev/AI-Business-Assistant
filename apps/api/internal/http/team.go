@@ -16,6 +16,7 @@ func teamRoutes(register func(string, string, func(http.ResponseWriter, *http.Re
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/team"}, {"GET", "/workspace-usage"}, {"POST", "/team"}, {"GET", "/commercial"}, {"PUT", "/commercial"},
 		{"GET", "/agent-marketplace"}, {"POST", "/agent-marketplace"},
+		{"GET", "/agent-billing"}, {"POST", "/agent-billing"},
 	} {
 		register(route.method, base+route.path, func(w http.ResponseWriter, r *http.Request, session auth.Session) {
 			if err := identity.Limit(r.Context(), "workspace:"+session.User.ID, 30, time.Minute); err != nil {
@@ -46,6 +47,15 @@ func teamRoutes(register func(string, string, func(http.ResponseWriter, *http.Re
 					return
 				}
 				result = quote
+			} else if route.path == "/agent-billing" {
+				var change *organizations.BillingCommand
+				if r.Method == "POST" {
+					change = new(organizations.BillingCommand)
+					if !decode(w, r, change) {
+						return
+					}
+				}
+				result, err = service.Billing(r.Context(), session, org, change)
 			} else if route.path == "/commercial" {
 				var change *organizations.CommercialSettings
 				if r.Method == "PUT" {

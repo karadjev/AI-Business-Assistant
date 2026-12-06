@@ -1,8 +1,11 @@
-import {randomUUID} from "node:crypto";
+import {createHmac,randomUUID} from "node:crypto";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
 
 const origin = process.env.SMOKE_WEB_URL;
 const mailpit = process.env.TEST_MAILPIT_URL;
+const paymentAPI = process.env.ABA_TEST_PAYMENT_API;
+const paymentKey = process.env.ABA_TEST_PAYMENT_KEY_HEX;
+const simulatorReady = Boolean(paymentAPI?.startsWith("http://127.0.0.1:")) && Boolean(paymentKey);
 const enabled = process.env.ABA_FLAGSHIP_E2E === "1"
   && Boolean(origin?.startsWith("http://127.0.0.1:"))
   && Boolean(mailpit?.startsWith("http://127.0.0.1:"));
@@ -32,8 +35,17 @@ async function login(page:Page, email:string, password:string) {
   await expect(page).toHaveURL(/\/dashboard$/);
 }
 
+async function payTestInvoice(request: APIRequestContext, org: string, invoice: {id:string; amount:number}) {
+  const payload=JSON.stringify({event_id:randomUUID(),organization_id:org,invoice_id:invoice.id,kind:"capture",currency:"RUB",amount_kopecks:invoice.amount});
+  const signature=createHmac("sha256",Buffer.from(paymentKey!,"hex")).update(payload).digest("hex");
+  const paid=await request.post(paymentAPI+"/api/v1/webhooks/test-agent-payments",{
+    headers:{"Content-Type":"application/json","X-ABA-Payment-Signature":signature},data:payload,
+  });
+  expect(paid.ok(),await paid.text()).toBe(true);
+}
+
 test("flagship onboarding, approval, saved result and password recovery", async ({page,request},testInfo) => {
-  test.skip(!enabled,"Requires the isolated Flagship web, API, worker, PostgreSQL and Mailpit preview");
+  test.skip(!enabled||!simulatorReady,"Requires the isolated application, Mailpit and test payments");
   test.setTimeout(120_000);
   const email = `flagship-${randomUUID()}@example.test`;
   const password = `Synthetic-start-${randomUUID()}`;
@@ -84,6 +96,15 @@ test("flagship onboarding, approval, saved result and password recovery", async 
   const foreign = await page.request.get(`/api/v1/organizations/${randomUUID()}/agent-team`);
   expect([403,404]).toContain(foreign.status());
 
+  const checkoutCSRF=(await page.context().cookies()).find(cookie=>cookie.name==="aba_csrf")?.value;
+  expect(checkoutCSRF).toBeTruthy();
+  const issued=await page.request.post(root+"/agent-billing",{
+    headers:{Origin:origin!,"X-CSRF-Token":checkoutCSRF!},
+    data:{action:"invoice",request_key:randomUUID(),product_codes:["CUSTOMER_SUPPORT","SALES","INVENTORY","MARKETING","FINANCE","ANALYTICS","BUSINESS_MANAGER"]},
+  });
+  expect(issued.ok(),await issued.text()).toBe(true);
+  await payTestInvoice(request,id!, (await issued.json()).invoices[0]);
+
   await page.getByTestId("agent-task-operation").selectOption("coordinate_growth");
   await page.getByTestId("agent-task-create").click();
   await expect(page.getByTestId("agent-task-submission")).toContainText("Задача принята");
@@ -131,4 +152,62 @@ test("flagship onboarding, approval, saved result and password recovery", async 
   await page.getByRole("button",{name:"Сохранить пароль",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Пароль изменён"})).toBeFocused();
   await login(page,email,replacement);
+});
+
+test("test checkout activates only the paid agent after a signed payment", async ({page,request}) => {
+  test.skip(!enabled||!simulatorReady,"Requires the local test payment simulator");
+  test.setTimeout(90_000);
+  const email=`billing-${randomUUID()}@example.test`;
+  const password=`Synthetic-payment-${randomUUID()}`;
+  await page.goto("/register");
+  await page.getByLabel("Email",{exact:true}).fill(email);
+  await page.getByLabel("Пароль",{exact:true}).fill(password);
+  await page.getByRole("button",{name:"Создать аккаунт",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Проверьте почту"})).toBeFocused();
+  await page.goto(await mailLink(request,email,"verify-email"));
+  await page.getByRole("button",{name:"Подтвердить email",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Email подтверждён"})).toBeFocused();
+  await login(page,email,password);
+  await page.goto("/dashboard/organizations/new");
+  await page.getByLabel("Название организации").fill("SYNTHETIC Commercial");
+  await page.getByRole("button",{name:"Создать и выбрать отрасль"}).click();
+  await page.getByLabel("Отрасль и профиль").selectOption("auto_parts");
+  await page.getByRole("button",{name:"Сохранить профиль и открыть AI-команду"}).click();
+  await expect(page.getByRole("heading",{name:"Business Manager",level:1})).toBeVisible();
+  const id=new URL(page.url()).searchParams.get("org");
+  expect(id).toBeTruthy();
+  const root=`/api/v1/organizations/${id}`;
+  const beforeCSRF=(await page.context().cookies()).find(cookie=>cookie.name==="aba_csrf")?.value;
+  expect(beforeCSRF).toBeTruthy();
+  const unpaid=await page.request.post(root+"/agent-tasks",{headers:{Origin:origin!,"X-CSRF-Token":beforeCSRF!},
+    data:{agent_id:"finance",action:"read",idempotency_key:randomUUID()}});
+  expect(unpaid.status(),await unpaid.text()).toBe(403);
+  expect((await unpaid.json()).error.code).toBe("AGENT_ENTITLEMENT_REQUIRED");
+  await page.goto(`/dashboard/onboarding?org=${id}&setup_step=2`);
+  await page.getByLabel("Файл .xlsx или .csv",{exact:true}).setInputFiles({
+    name:"synthetic.csv",mimeType:"text/csv",buffer:Buffer.from("sku,name,price,currency,quantity\nE2E-CSV,Тестовый товар,2990,RUB,2\n"),
+  });
+  await page.getByRole("button",{name:"Загрузить каталог",exact:true}).click();
+  await page.getByRole("button",{name:"Проверить и построить предпросмотр"}).click();
+  await expect(page.getByText("E2E-CSV · Тестовый товар")).toBeVisible();
+  await page.getByRole("checkbox",{name:/Подтверждаю изменения каталога/}).check();
+  await page.getByRole("button",{name:"Применить импорт"}).click();
+  await expect(page.getByRole("status").filter({hasText:"Импорт применён атомарно"})).toBeVisible();
+  await page.goto(`/dashboard/team?org=${id}`);
+  const marketplace=page.getByRole("region",{name:"Маркетплейс AI-агентов"});
+  await marketplace.getByRole("checkbox",{name:/Финансы/}).check();
+  await marketplace.getByRole("button",{name:"Выставить тестовый счёт"}).click();
+  await expect(marketplace.getByText(/Ожидает тестового платежа/)).toBeVisible();
+  const {invoices:[invoice]}=await (await page.request.get(root+"/agent-billing")).json();
+  expect(invoice).toMatchObject({amount:299000,currency:"RUB",status:"pending"});
+  await payTestInvoice(request,id!,invoice);
+  await marketplace.getByRole("button",{name:"Обновить счета"}).click();
+  await expect(marketplace.getByText("Доступны сейчас Финансы",{exact:true})).toBeVisible();
+  const csrf=(await page.context().cookies()).find(cookie=>cookie.name==="aba_csrf")?.value;
+  expect(csrf).toBeTruthy();
+  for (const [agent,status] of [["analytics",403],["finance",202]] as const) {
+    const response=await page.request.post(root+"/agent-tasks",{headers:{Origin:origin!,"X-CSRF-Token":csrf!},
+      data:{agent_id:agent,action:"read",idempotency_key:randomUUID()}});
+    expect(response.status(),await response.text()).toBe(status);
+  }
 });

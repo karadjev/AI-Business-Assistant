@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -60,7 +61,7 @@ func testStage24IndustryProfiles(t *testing.T, d *db.Database, admin *pgx.Conn, 
 			if err != nil || team.Profile.Model != profile.model || team.Profile.Industry != profile.industry || team.Profile.Revision != revision || len(team.Agents) != 7 {
 				t.Fatalf("persisted profile %+v: %v", team, err)
 			}
-			if team.Agents[0].Enabled != profile.catalog {
+			if slices.Contains(team.Agents[0].Permissions, "customer.get_product_price") != profile.catalog {
 				t.Fatal("customer availability does not match catalog capability")
 			}
 			req := agentruntime.Request{AgentID: "product_inventory", Action: "check_inventory", VariantID: a.product.VariantID,

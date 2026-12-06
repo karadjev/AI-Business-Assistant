@@ -12,6 +12,7 @@ import (
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/costcontrol"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/ingush"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/orders"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/tenancy"
@@ -296,6 +297,30 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	bookingPreference := t.ChannelCapability != "" && (in.Text == "booking_updates:on" || in.Text == "booking_updates:off")
 	routedInbound := len(s.RoutingWorkerHash) == 32 && t.ChannelCapability != "" && in.RouteInbound &&
 		in.Role == "customer" && !bookingPreference
+	if mode == "agent" && in.Role == "customer" && !bookingPreference {
+		var entitled bool
+		if e = tx.QueryRow(ctx, "SELECT platform.agent_customer_reply_allowed($1,$2)", t.OrganizationID, id).Scan(&entitled); e != nil {
+			return nil, tenancy.Error(e)
+		}
+		if !entitled {
+			mode = "human"
+			if e = event(ctx, tx, t, id, "handoff"); e != nil {
+				return nil, e
+			}
+			if e = message(ctx, tx, t, id, "system", "Доступ агента поддержки не активен. Диалог передан сотруднику.", auth.UUID(), nil, nil); e != nil {
+				return nil, e
+			}
+		}
+	}
+	if mode == "agent" && in.Role == "customer" && ingush.NeedsClarification(in.Text) {
+		mode = "human"
+		if e = event(ctx, tx, t, id, "handoff"); e != nil {
+			return nil, e
+		}
+		if e = message(ctx, tx, t, id, "system", "Уточните смысл запроса на русском или дождитесь ответа сотрудника. Суммы, сроки и заявки не изменены.", auth.UUID(), nil, nil); e != nil {
+			return nil, e
+		}
+	}
 	if routedInbound && mode == "agent" {
 		// The stored message and its durable task commit together. The database
 		// independently verifies the inbox capability, customer and policy.
@@ -433,7 +458,17 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	if s.Provider.Mode() == "mock" {
 		reply = "[MOCK — тестовый сценарий, не настоящий интеллект] " + reply
 	}
-	if e = message(finishCtx, tx, t, id, "assistant", reply, auth.UUID(), nil, map[string]any{"cards": outcome.Cards, "mode": s.Provider.Mode(), "handoff_notice": actualMode == "human"}); e != nil {
+	var stillEntitled bool
+	if e = tx.QueryRow(finishCtx, "SELECT platform.agent_customer_reply_allowed($1,$2)", t.OrganizationID, id).Scan(&stillEntitled); e != nil {
+		return nil, tenancy.Error(e)
+	}
+	if !stillEntitled {
+		actualMode, kind = "human", "handoff"
+		e = message(finishCtx, tx, t, id, "system", "Доступ агента поддержки истёк. Диалог передан сотруднику.", auth.UUID(), nil, nil)
+	} else {
+		e = message(finishCtx, tx, t, id, "assistant", reply, auth.UUID(), nil, map[string]any{"cards": outcome.Cards, "mode": s.Provider.Mode(), "handoff_notice": actualMode == "human"})
+	}
+	if e != nil {
 		return nil, e
 	}
 	_, e = tx.Exec(finishCtx, `UPDATE platform.conversations SET control_mode=$2,in_flight=NULL,lease_until=NULL,version=version+1,updated_at=now() WHERE id=$1`, id, actualMode)

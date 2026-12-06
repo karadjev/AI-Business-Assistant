@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"time"
@@ -104,10 +105,16 @@ func onboardingRoutes(register func(string, string, func(http.ResponseWriter, *h
 			case "/catalog-imports":
 				b, err := io.ReadAll(io.LimitReader(r.Body, catalog.MaxXLSXBytes+1))
 				if err != nil || len(b) > catalog.MaxXLSXBytes {
-					writeError(w, r, 413, "BODY_TOO_LARGE", "Excel: максимум1MiB")
+					writeError(w, r, 413, "BODY_TOO_LARGE", "Excel и CSV: максимум 1 MiB")
 					return
 				}
-				result, e = s.UploadXLSX(r.Context(), t, r.Header.Get("X-Idempotency-Key"), b, r.Header.Get("X-Catalog-Filename"))
+				mediaType, _, _ := mime.ParseMediaType(r.Header.Get("Content-Type"))
+				key, name := r.Header.Get("X-Idempotency-Key"), r.Header.Get("X-Catalog-Filename")
+				if mediaType == "text/csv" {
+					result, e = s.UploadCSV(r.Context(), t, key, b, name)
+				} else {
+					result, e = s.UploadXLSX(r.Context(), t, key, b, name)
+				}
 			case "/catalog-imports/{resource}":
 				result, e = s.ImportResult(r.Context(), t, r.PathValue("resource"))
 			case "/catalog-imports/{resource}/mapping":

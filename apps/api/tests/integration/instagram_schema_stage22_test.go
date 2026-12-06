@@ -8,13 +8,14 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/db"
 )
 
 // testInstagramSchemaStage22 inspects the schema after an existing migration step.
 // Call with 17 after initial migration, 16 after down and current schema after reapply.
 func testInstagramSchemaStage22(t *testing.T, conn *pgx.Conn, ctx context.Context, wantVersion int) {
 	t.Helper()
-	if wantVersion < 16 || wantVersion > 38 {
+	if wantVersion < 16 || wantVersion > db.SchemaVersion {
 		t.Fatalf("unsupported Instagram schema checkpoint: %d", wantVersion)
 	}
 	var version int

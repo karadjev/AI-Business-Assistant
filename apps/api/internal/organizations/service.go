@@ -78,12 +78,15 @@ func validate(name, timezone string) error {
 	return nil
 }
 func (s Service) Create(ctx context.Context, session auth.Session, name, timezone string) (Organization, error) {
-	return s.create(ctx, session, name, timezone, false)
+	return s.create(ctx, session, name, timezone, false, false)
 }
 func (s Service) CreateTest(ctx context.Context, session auth.Session, name string) (Organization, error) {
-	return s.create(ctx, session, name, "Europe/Moscow", true)
+	return s.create(ctx, session, name, "Europe/Moscow", true, false)
 }
-func (s Service) create(ctx context.Context, session auth.Session, name, timezone string, test bool) (Organization, error) {
+func (s Service) CreateCheckoutTest(ctx context.Context, session auth.Session, name string) (Organization, error) {
+	return s.create(ctx, session, name, "Europe/Moscow", true, true)
+}
+func (s Service) create(ctx context.Context, session auth.Session, name, timezone string, test, checkout bool) (Organization, error) {
 	name = strings.TrimSpace(name)
 	if timezone == "" {
 		timezone = "Europe/Moscow"
@@ -103,6 +106,11 @@ func (s Service) create(ctx context.Context, session auth.Session, name, timezon
 	}
 	if _, e = tx.Exec(ctx, `SELECT `+fn+`($1,$2,$3)`, id, name, timezone); e != nil {
 		return Organization{}, auth.Unavailable()
+	}
+	if checkout {
+		if _, e = tx.Exec(ctx, "SELECT platform.agent_checkout_enroll($1)", id); e != nil {
+			return Organization{}, auth.Unavailable()
+		}
 	}
 	if e = tx.Commit(ctx); e != nil {
 		return Organization{}, auth.Unavailable()

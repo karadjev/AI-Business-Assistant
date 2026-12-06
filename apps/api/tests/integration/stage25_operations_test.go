@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -45,7 +46,7 @@ func testStage25Operations(t *testing.T, d *db.Database, admin *pgx.Conn, ctx co
 				t.Fatalf("team %v %v", team.Profile, err)
 			}
 			product := p.model == "trade" || p.model == "hybrid"
-			if team.Agents[0].Enabled != product {
+			if slices.Contains(team.Agents[0].Permissions, "customer.get_product_price") != product {
 				t.Fatal("catalog capability mismatch")
 			}
 			req := agentruntime.Request{AgentID: "product_inventory", Action: "check_inventory", VariantID: p.owner.product.VariantID, ConversationID: p.owner.conversation, IdempotencyKey: auth.UUID()}

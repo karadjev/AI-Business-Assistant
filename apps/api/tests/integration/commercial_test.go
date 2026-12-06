@@ -5,12 +5,16 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,10 +24,13 @@ import (
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/agent"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/agentruntime"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	httpapi "github.com/karadjev/AI-Business-Assistant/apps/api/internal/http"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/db"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/migrate"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/specialists"
 )
 
 func TestCommercialAdmissionIsolated(t *testing.T) {
@@ -192,4 +199,217 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 	if err = admin.QueryRow(ctx, "SELECT count(*) FROM platform.commercial_audit WHERE organization_id=$1", org).Scan(&events); err != nil || events != 3 {
 		t.Fatalf("audit=%d err=%v", events, err)
 	}
+
+	if _, err := admin.Exec(ctx, `DROP TRIGGER test_reject_commercial_finish ON platform.agent_executions`); err != nil {
+		t.Fatal(err)
+	}
+	// Use a fresh tenant so prior administrative limits cannot hide billing decisions.
+	owner = seedStage23Owner(t, database, admin, ctx, identity, 841)
+	org = owner.tenant.OrganizationID
+	key := bytes.Repeat([]byte{92}, 32)
+	capability := config.TestPaymentProof(key)
+	proof := sha256.Sum256(capability)
+	if _, err = admin.Exec(ctx, "INSERT INTO platform.agent_payment_simulator(proof_hash) VALUES($1)", proof[:]); err != nil {
+		t.Fatal(err)
+	}
+	handler = httpapi.WithTestPayments(handler, identity, key)
+	command := body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"FINANCE"}}
+	bill := request(owner, "POST", "/agent-billing", command)
+	expect(bill, 200, `"amount":299000`)
+	expect(request(owner, "POST", "/agent-billing", command), 200, bill.text)
+	expect(request(foreign, "GET", "/agent-billing", nil), 403, "FORBIDDEN")
+	expect(task("finance", "read", auth.UUID()), 403, "AGENT_ENTITLEMENT_REQUIRED")
+	var history struct{ Invoices []struct{ ID string } }
+	if err := json.Unmarshal([]byte(bill.text), &history); err != nil || len(history.Invoices) != 1 {
+		t.Fatalf("invoice response invalid: %v", err)
+	}
+	invoice := history.Invoices[0].ID
+	callback := func(event body, sign bool) result {
+		raw, _ := json.Marshal(event)
+		r := httptest.NewRequest("POST", "/api/v1/webhooks/test-agent-payments", bytes.NewReader(raw)).WithContext(ctx)
+		if sign {
+			mac := hmac.New(sha256.New, key)
+			mac.Write(raw)
+			r.Header.Set("X-ABA-Payment-Signature", hex.EncodeToString(mac.Sum(nil)))
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, r)
+		return result{rec.Code, rec.Body.String()}
+	}
+	event := func(kind string, amount int) body {
+		return body{"event_id": auth.UUID(), "kind": kind, "organization_id": org, "invoice_id": invoice, "currency": "RUB", "amount_kopecks": amount}
+	}
+	capture := event("capture", 299000)
+	expect(callback(capture, false), 401, "INVALID_SIGNATURE")
+	expect(callback(event("capture", 1), true), 422, "INVALID_BILLING_REQUEST")
+	wrongOrg := event("capture", 299000)
+	wrongOrg["organization_id"] = foreign.tenant.OrganizationID
+	expect(callback(wrongOrg, true), 422, "INVALID_BILLING_REQUEST")
+	expect(callback(event("refund", 1000), true), 200, `"applied":true`)
+	expect(task("finance", "read", auth.UUID()), 403, "AGENT_ENTITLEMENT_REQUIRED")
+	expect(callback(capture, true), 200, `"applied":true`)
+	expect(callback(capture, true), 200, `"applied":false`)
+	expect(callback(event("capture", 299000), true), 422, "INVALID_BILLING_REQUEST")
+	expect(request(owner, "GET", "/agent-billing", nil), 200, "partially_refunded")
+	expect(task("analytics", "read", auth.UUID()), 403, "AGENT_ENTITLEMENT_REQUIRED")
+	expect(request(owner, "POST", "/agent-billing", body{"action": "renewal", "auto_renew": true}), 200, `"auto_renew":true`)
+	expect(request(owner, "POST", "/agent-billing", body{"action": "renewal", "auto_renew": false}), 200, `"auto_renew":false`)
+	queued := task("finance", "read", auth.UUID())
+	expect(queued, 202, "id")
+	expect(callback(event("refund", 298000), true), 200, `"applied":true`)
+	expect(task("finance", "read", auth.UUID()), 403, "AGENT_ENTITLEMENT_REQUIRED")
+
+	var cancelled int
+	for attempt := 0; attempt < 4 && cancelled == 0; attempt++ {
+		if _, err := worker.ProcessOne(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM platform.agent_tasks WHERE organization_id=$1 AND status='cancelled' AND error_code='denied'`, org).Scan(&cancelled); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cancelled != 1 {
+		t.Fatalf("worker must cancel a queued task after refund: count=%d", cancelled)
+	}
+	renewal := request(owner, "POST", "/agent-billing", body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"FINANCE"}})
+	expect(renewal, 200, "pending")
+	if err := json.Unmarshal([]byte(renewal.text), &history); err != nil || len(history.Invoices) != 1 {
+		t.Fatalf("renewal invoice invalid: %v", err)
+	}
+	if _, err := admin.Exec(ctx, `INSERT INTO platform.agent_simulator_feed(event_id,organization_id,invoice_id,kind,currency,amount)
+	VALUES($1,$2,$3,'capture','RUB',299000)`, auth.UUID(), org, history.Invoices[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if worked, err := organizations.PollTestPayment(ctx, database.Pool, capability); err != nil || !worked {
+		t.Fatalf("polling did not recover payment: worked=%t err=%v", worked, err)
+	}
+	if worked, err := organizations.PollTestPayment(ctx, database.Pool, capability); err != nil || worked {
+		t.Fatalf("polling repeated a recovered payment: worked=%t err=%v", worked, err)
+	}
+	expect(task("finance", "read", auth.UUID()), 202, "id")
+	pilot := body{"action": "pilot_grant", "agent_id": "analytics", "expires_at": time.Now().UTC().Add(time.Hour)}
+	expect(request(owner, "POST", "/agent-billing", pilot), 403, "FORBIDDEN")
+	if _, err := admin.Exec(ctx, `INSERT INTO platform.commercial_admin_grants(organization_id,user_id) VALUES($1,$2)`, org, owner.tenant.Session.User.ID); err != nil {
+		t.Fatal(err)
+	}
+	expect(request(owner, "POST", "/agent-billing", pilot), 200, `"ANALYTICS"`)
+	expect(task("analytics", "read", auth.UUID()), 202, "id")
+	expect(request(owner, "POST", "/agent-billing", body{"action": "pilot_revoke", "agent_id": "analytics"}), 200, `"active_products":["FINANCE"]`)
+	expect(task("analytics", "read", auth.UUID()), 403, "AGENT_ENTITLEMENT_REQUIRED")
+	var protected int
+	if err := admin.QueryRow(ctx, `SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+	WHERE n.nspname='platform' AND c.relrowsecurity AND c.relforcerowsecurity AND c.relname IN
+	('agent_billing_prices','agent_invoices','agent_invoice_lines','agent_payment_events','agent_payment_simulator','agent_simulator_feed','agent_pilot_access')`).Scan(&protected); err != nil || protected != 7 {
+		t.Fatalf("expected FORCE RLS on billing tables: count=%d err=%v", protected, err)
+	}
+	if _, err := database.Pool.Exec(ctx, `SELECT * FROM platform.agent_payment_events`); err == nil {
+		t.Fatal("application role can read raw payment records")
+	}
+	importer := catalog.Service{Pool: database.Pool}
+	raw, err := importer.UploadCSV(ctx, owner.tenant, auth.UUID(), []byte(`sku,name,price,currency,quantity
+ABA-CSV,Синтетический товар,2990,RUB,2
+`), "synthetic.csv")
+	var csvJob struct {
+		ID      string
+		Version int64
+		Preview catalog.ImportPreview
+	}
+	if err != nil || json.Unmarshal(raw, &csvJob) != nil {
+		t.Fatalf("CSV upload failed: %v", err)
+	}
+	raw, err = importer.MapImport(ctx, owner.tenant, csvJob.ID, csvJob.Version, map[string]int{"sku": 0, "name": 1, "price": 2, "currency": 3, "quantity": 4})
+	if err != nil || json.Unmarshal(raw, &csvJob) != nil || csvJob.Preview.New != 1 {
+		t.Fatalf("CSV preview failed: %v", err)
+	}
+	if _, err := importer.ConfirmImport(ctx, foreign.tenant, csvJob.ID, csvJob.Version, true); err == nil {
+		t.Fatal("foreign tenant confirmed an import")
+	}
+	if _, err := importer.ConfirmImport(ctx, owner.tenant, csvJob.ID, csvJob.Version, true); err != nil {
+		t.Fatal(err)
+	}
+	var price int64
+	if err := admin.QueryRow(ctx, `SELECT price_amount FROM platform.product_variants WHERE organization_id=$1 AND sku='ABA-CSV'`, org).Scan(&price); err != nil || price != 299000 {
+		t.Fatalf("CSV result price=%d err=%v", price, err)
+	}
+
+	// Measure every subset against the real entitlement predicate. The paid
+	// fixtures vary period expiry rather than manually granting app permissions.
+	owner = seedStage23Owner(t, database, admin, ctx, identity, 842)
+	org = owner.tenant.OrganizationID
+	language := request(owner, "POST", "/conversations/"+owner.conversation+"/messages", body{
+		"text": "КӀант 2990 ₽", "idempotency_key": auth.UUID(),
+	})
+	expect(language, 200, "Уточните смысл запроса на русском")
+	var assistantReplies int
+	if err := admin.QueryRow(ctx, "SELECT count(*) FROM platform.messages WHERE organization_id=$1 AND role='assistant'", org).Scan(&assistantReplies); err != nil || assistantReplies != 0 {
+		t.Fatalf("ambiguous request reached auto-reply: %d %v", assistantReplies, err)
+	}
+	products := specialists.AgentMarketplace().Products
+	codes := make([]string, len(products))
+	for index, product := range products {
+		codes[index] = product.Code
+	}
+	matrixInvoice := request(owner, "POST", "/agent-billing", body{"action": "invoice", "request_key": auth.UUID(), "product_codes": codes})
+	expect(matrixInvoice, 200, `"amount":2093000`)
+	if err := json.Unmarshal([]byte(matrixInvoice.text), &history); err != nil || len(history.Invoices) != 1 {
+		t.Fatalf("matrix invoice invalid: %v", err)
+	}
+	invoice = history.Invoices[0].ID
+	expect(callback(event("capture", 2093000), true), 200, `"applied":true`)
+	for mask := 0; mask < 1<<len(products); mask++ {
+		active := make([]string, 0, len(products))
+		for index, product := range products {
+			if mask&(1<<index) != 0 {
+				active = append(active, product.Code)
+			}
+		}
+		if _, err := admin.Exec(ctx, `UPDATE platform.agent_invoice_lines SET starts_at=statement_timestamp()-interval '2 days',
+		ends_at=statement_timestamp()+CASE WHEN product_code=ANY($2) THEN interval '1 day' ELSE interval '-1 day' END
+		WHERE invoice_id=$1`, invoice, active); err != nil {
+			t.Fatal(err)
+		}
+		// Read through the owner API for sample boundary masks. Bulk masks use the
+		// same PostgreSQL predicate without exercising the request rate limiter.
+		if mask == 0 || mask == 127 {
+			expect(request(owner, "GET", "/agent-billing", nil), 200, "active_products")
+		}
+		var actual []string
+		if err := admin.QueryRow(ctx, `SELECT coalesce(array_agg(p.product_code ORDER BY p.product_code),'{}')
+		 FROM platform.agent_billing_prices p WHERE version=1
+		  AND platform.agent_billing_allowed($1,p.agent_id,NULL,statement_timestamp())`, org).Scan(&actual); err != nil {
+			t.Fatal(err)
+		}
+		slices.Sort(active)
+		if !slices.Equal(actual, active) {
+			t.Fatalf("product mask=%d got=%v want=%v", mask, actual, active)
+		}
+	}
+
+	if _, err := admin.Exec(ctx, `UPDATE platform.agent_invoice_lines SET ends_at=statement_timestamp()-interval '1 day'
+	 WHERE invoice_id=$1 AND product_code='INVENTORY'`, invoice); err != nil {
+		t.Fatal(err)
+	}
+	if worked, err := organizations.PollTestPayment(ctx, database.Pool, capability); err != nil || worked {
+		t.Fatalf("auto-renew disabled but polling did work: %t %v", worked, err)
+	}
+	expect(request(owner, "POST", "/agent-billing", body{"action": "renewal", "auto_renew": true}), 200, `"auto_renew":true`)
+	if worked, err := organizations.PollTestPayment(ctx, database.Pool, capability); err != nil || !worked {
+		t.Fatalf("auto-renew invoice missing: %t %v", worked, err)
+	}
+	var renewed string
+	if err := admin.QueryRow(ctx, `SELECT l.product_code FROM platform.agent_invoice_lines l JOIN platform.agent_invoices i ON i.id=l.invoice_id
+	 WHERE i.organization_id=$1 AND i.origin='renewal' AND i.captured_at IS NULL AND i.amount=299000`, org).Scan(&renewed); err != nil || renewed != "INVENTORY" {
+		t.Fatalf("expected only expired product to renew: %s %v", renewed, err)
+	}
+	if worked, err := organizations.PollTestPayment(ctx, database.Pool, capability); err != nil || worked {
+		t.Fatalf("auto-renew duplicated pending invoice: %t %v", worked, err)
+	}
+	if _, err := admin.Exec(ctx, "ALTER TABLE platform.agent_invoices DISABLE ROW LEVEL SECURITY"); err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Exec(context.Background(), "ALTER TABLE platform.agent_invoices ENABLE ROW LEVEL SECURITY")
+	if err := database.Ready(ctx); err == nil {
+		t.Fatal("readiness accepted invoices without RLS")
+	}
+
 }

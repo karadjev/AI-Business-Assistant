@@ -163,6 +163,14 @@ func lockCatalog(ctx context.Context, tx pgx.Tx) error {
 	return nil
 }
 func (s Service) UploadXLSX(ctx context.Context, t Tenant, key string, b []byte, names ...string) (json.RawMessage, error) {
+	return s.uploadSpreadsheet(ctx, t, key, b, false, names)
+}
+
+func (s Service) UploadCSV(ctx context.Context, t Tenant, key string, b []byte, names ...string) (json.RawMessage, error) {
+	return s.uploadSpreadsheet(ctx, t, key, b, true, names)
+}
+
+func (s Service) uploadSpreadsheet(ctx context.Context, t Tenant, key string, b []byte, csvFormat bool, names []string) (json.RawMessage, error) {
 	if !organizations.ValidID(key) {
 		return nil, invalid("Нужен ключ идемпотентности UUID")
 	}
@@ -176,6 +184,14 @@ func (s Service) UploadXLSX(ctx context.Context, t Tenant, key string, b []byte,
 		return nil, e
 	}
 	hash := sha256.Sum256(b)
+	parse, filename, formatError := ReadXLSX, "catalog.xlsx", ErrWorkbook
+	if csvFormat {
+		digest := sha256.New()
+		digest.Write([]byte("aba:catalog:csv:v1\x00"))
+		digest.Write(b)
+		copy(hash[:], digest.Sum(nil))
+		parse, filename, formatError = ReadCSV, "catalog.csv", ErrCSV
+	}
 	var id string
 	var old []byte
 	e = tx.QueryRow(ctx, `SELECT id,file_digest FROM platform.catalog_imports WHERE organization_id=$1 AND request_key=$2`, t.OrganizationID, key).Scan(&id, &old)
@@ -202,18 +218,17 @@ func (s Service) UploadXLSX(ctx context.Context, t Tenant, key string, b []byte,
 	if count >= 20 {
 		return nil, auth.Failure(409, "IMPORT_LIMIT", "Отмените незавершённые импорты; максимум20")
 	}
-	grid, e := ReadXLSX(ctx, b)
+	grid, e := parse(ctx, b)
 	if e != nil {
 		id = auth.UUID()
 		_, dbErr := tx.Exec(ctx, `INSERT INTO platform.catalog_imports(id,organization_id,request_key,file_digest,grid,preview,summary,status,created_by) VALUES($1,$2,$3,$4,'[]','{"total":0,"errors":1}','{"total":0,"errors":1}','FAILED',platform.current_user_id())`, id, t.OrganizationID, key, hash[:])
 		if dbErr != nil {
 			return nil, dbError(dbErr)
 		}
-		return rejectedImport(ctx, tx, t, id, "IMPORT_FAILED", invalid(ErrWorkbook.Error()))
+		return rejectedImport(ctx, tx, t, id, "IMPORT_FAILED", invalid(formatError.Error()))
 	}
 	raw, _ := json.Marshal(grid)
 	id = auth.UUID()
-	filename := "catalog.xlsx"
 	if len(names) > 0 && textValid(names[0], 1, 120) && !strings.ContainsAny(names[0], "/\\\r\n") {
 		filename = names[0]
 	}

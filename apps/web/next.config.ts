@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 const config: NextConfig = {
  output: "standalone",
+ // Keep the verified standalone tree immutable when serving route cache entries.
+ experimental: {isrFlushToDisk: false},
  poweredByHeader: false,
  async headers() {return [{source:"/:path*",headers:[
   {key:"X-Content-Type-Options",value:"nosniff"},

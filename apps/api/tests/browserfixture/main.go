@@ -50,6 +50,9 @@ func run() error {
 	if len(os.Args) == 2 && os.Args[1] == "stage26" {
 		return seedStage26(ctx, c)
 	}
+	if len(os.Args) == 6 && os.Args[1] == "tasnima" {
+		return seedTasnima(ctx, c, os.Args[2], os.Args[3], os.Args[4], os.Args[5])
+	}
 	if len(os.Args) == 3 && os.Args[1] == "demo" {
 		return seedDemo(ctx, c, os.Args[2])
 	}

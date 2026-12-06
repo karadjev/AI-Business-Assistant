@@ -363,7 +363,7 @@ func testAuditRLS(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Con
 		t.Fatal(e)
 	}
 	// Newly added tables must pass the same outsider and tenant-substitution probes.
-	if len(tables) != 62 {
+	if len(tables) != 82 {
 		t.Fatalf("tenant inventory changed: got %d; audit all new tables", len(tables))
 	}
 	// The general regression keeps conversational routing disabled to preserve its
