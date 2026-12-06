@@ -324,7 +324,11 @@ func testAudit8A(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Cont
 			t.Fatal(e)
 		}
 	})
-	testAuditRLS(t, d, admin, ctx, b)
+	func() {
+		report := seedAuditRLSFixtures(t, d, admin, ctx, a, conv)
+		defer cleanupAuditRLSFixtures(t, admin, a.OrganizationID, report)
+		testAuditRLS(t, d, admin, ctx, b)
+	}()
 	testTelegramHTTPAudit(t, d, admin, ctx, owner())
 	t.Run("readiness_fails_if_rls_is_disabled", func(t *testing.T) {
 		if _, e := admin.Exec(ctx, `ALTER TABLE platform.messages DISABLE ROW LEVEL SECURITY`); e != nil {

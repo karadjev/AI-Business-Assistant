@@ -12,8 +12,12 @@ sys.dont_write_bytecode = True
 from common import validate, postgres
 
 def digest(path):
+    checksum = hashlib.sha256()
     with path.open('rb') as archive:
-        return hashlib.file_digest(archive, 'sha256').hexdigest()
+        for chunk in iter(lambda: archive.read(1024 * 1024), b''):
+            checksum.update(chunk)
+    return checksum.hexdigest()
+
 
 def query(container, sql):
     return subprocess.check_output(['docker', 'exec', '-i', container, 'psql', '-X', '-U', 'postgres', '-d', 'aba_stage', '-At', '-v', 'ON_ERROR_STOP=1'], input=sql.encode()).decode().strip()
