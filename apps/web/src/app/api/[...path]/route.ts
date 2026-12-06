@@ -5,6 +5,7 @@ function catalogMethods(path:string):string[]|undefined{
  if(new RegExp(`^${root}/team$`).test(path))return ["GET","POST"];
  if(new RegExp(`^${root}/workspace-usage$`).test(path))return ["GET"];
  if(new RegExp(`^${root}/inbox$`).test(path))return ["GET","POST"];
+ if(new RegExp(`^${root}/(knowledge|installment-demo)$`).test(path))return ["GET","POST"];
  if(new RegExp(`^${root}/conversations/[0-9a-f-]{36}/inbox$`).test(path))return ["GET"];
  if(new RegExp(`^${root}/conversations/[0-9a-f-]{36}/inbox/(assignee|[0-9a-f-]{36})$`).test(path))return ["POST"];
  if(new RegExp(`^${root}/workshop/manager$`).test(path))return ["GET","POST"];

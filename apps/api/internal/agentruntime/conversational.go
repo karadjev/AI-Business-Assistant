@@ -10,6 +10,7 @@ import (
 
 	af "github.com/karadjev/AI-Business-Assistant/apps/api/internal/agentfoundation"
 	bf "github.com/karadjev/AI-Business-Assistant/apps/api/internal/businessfoundation"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/ingush"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/servicebooking"
 )
 
@@ -56,7 +57,7 @@ func (d delegationTool) conversationStep(ctx context.Context, evidence delegatio
 		if snapshot == nil || snapshot.Text == "" {
 			return delegationResult{}, af.ErrDenied
 		}
-		route := classifyConversation(snapshot.Text, snapshot.Previous)
+		route := classifyConversation((*ingush.Lexicon)(nil).Prepare(snapshot.Text).Normalized, snapshot.Previous)
 		return delegationResult{State: "intent_classified", Route: &route}, nil
 	}
 	if d.job.Action != "delegation.conversation_plan" || len(evidence.Children) != 1 ||

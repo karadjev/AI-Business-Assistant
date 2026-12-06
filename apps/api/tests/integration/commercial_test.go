@@ -98,6 +98,84 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 			t.Fatalf("status=%d expected=%d body=%s", got.code, code, got.text)
 		}
 	}
+	t.Run("approved-knowledge-and-tenant-boundary", func(t *testing.T) {
+		const question = "Как работает тестовый офис?"
+		const response = "SYNTHETIC — тестовый офис открыт по будням."
+		saved := request(owner, "POST", "/knowledge", body{"action": "save", "question": question, "answer": response, "category": "support"})
+		expect(saved, 200, `"draft"`)
+		var entries []struct {
+			ID      string
+			Version int64
+		}
+		if err := json.Unmarshal([]byte(saved.text), &entries); err != nil || len(entries) != 1 {
+			t.Fatal("knowledge entry missing", err)
+		}
+		expect(request(foreign, "GET", "/knowledge", nil), 404, "NOT_FOUND")
+		expect(request(foreign, "POST", "/knowledge", body{"action": "approve", "id": entries[0].ID, "version": entries[0].Version}), 404, "NOT_FOUND")
+		send := func() result {
+			return request(owner, "POST", "/conversations/"+owner.conversation+"/messages", body{
+				"text": "КАК работает тестовый офис?!", "idempotency_key": auth.UUID(),
+			})
+		}
+		draft := send()
+		expect(draft, 200, "messages")
+		if strings.Contains(draft.text, response) {
+			t.Fatal("draft answer was published")
+		}
+		expect(request(owner, "POST", "/knowledge", body{"action": "approve", "id": entries[0].ID, "version": entries[0].Version}), 200, `"approved"`)
+		expect(send(), 200, response)
+		expect(request(owner, "POST", "/knowledge", body{"action": "archive", "id": entries[0].ID, "version": entries[0].Version}), 409, "VERSION_CONFLICT")
+		expect(request(owner, "POST", "/knowledge", body{"action": "archive", "id": entries[0].ID, "version": entries[0].Version + 1}), 200, `"archived"`)
+		var approved int
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM platform.knowledge_entries WHERE organization_id=$1 AND status='approved'`, org).Scan(&approved); err != nil || approved != 0 {
+			t.Fatal("archived entry still approved", err)
+		}
+	})
+	t.Run("synthetic-installment-explicit-consent", func(t *testing.T) {
+		const question = "Как передать тестовое обращение?"
+		entry := request(owner, "POST", "/knowledge", body{"action": "save", "question": question, "answer": "SYNTHETIC — обращение сотруднику.", "category": "installment_demo"})
+		expect(entry, 200, `"draft"`)
+		var entries []struct {
+			ID       string
+			Category string
+			Version  int64
+		}
+		if err := json.Unmarshal([]byte(entry.text), &entries); err != nil || len(entries) < 1 {
+			t.Fatal("missing inquiry FAQ", err)
+		}
+		var selected string
+		for _, k := range entries {
+			if k.Category == "installment_demo" {
+				selected = k.ID
+				expect(request(owner, "POST", "/knowledge", body{"action": "approve", "id": k.ID, "version": k.Version}), 200, `"approved"`)
+			}
+		}
+		id := auth.UUID()
+		preview := request(owner, "POST", "/installment-demo", body{"action": "preview", "entry": selected, "conversation": id})
+		expect(preview, 200, "SYNTHETIC — обращение сотруднику.")
+		expect(request(owner, "GET", "/installment-demo", nil), 200, `"inquiries":[]`)
+		expect(request(foreign, "GET", "/installment-demo", nil), 404, "NOT_FOUND")
+		var result struct{ Offer string }
+		if err := json.Unmarshal([]byte(preview.text), &result); err != nil || result.Offer == "" {
+			t.Fatal("missing consent offer", err)
+		}
+		expect(request(owner, "POST", "/installment-demo", body{"action": "consent", "conversation": id, "offer": result.Offer, "accepted": false}), 422, "CONSENT_REQUIRED")
+		expect(request(owner, "POST", "/installment-demo", body{"action": "consent", "conversation": id, "offer": auth.UUID(), "accepted": true}), 404, "NOT_FOUND")
+		payload := body{"action": "consent", "conversation": id, "offer": result.Offer, "accepted": true}
+		expect(request(owner, "POST", "/installment-demo", payload), 200, id)
+		expect(request(owner, "POST", "/installment-demo", payload), 200, id)
+		expect(request(owner, "GET", "/installment-demo", nil), 200, id)
+		var inquiries, orders int
+		if err := admin.QueryRow(ctx, `SELECT
+		 (SELECT count(*) FROM platform.installment_demo_inquiries WHERE organization_id=$1 AND conversation_id=$2),
+		 (SELECT count(*) FROM platform.orders WHERE organization_id=$1 AND conversation_id=$2)`, org, id).Scan(&inquiries, &orders); err != nil || inquiries != 1 || orders != 0 {
+			t.Fatalf("expected one separate inquiry and no order, got %d and %d (%v)", inquiries, orders, err)
+		}
+		expect(request(owner, "GET", "/conversations/"+id, nil), 200, `"control_mode":"human"`)
+		expect(request(owner, "POST", "/installment-demo", body{"action": "delete", "conversation": id}), 200, id)
+		expect(request(owner, "GET", "/installment-demo", nil), 200, `"inquiries":[]`)
+		expect(request(owner, "POST", "/installment-demo", payload), 404, "NOT_FOUND")
+	})
 	configure := body{"plan_code": "custom", "status": "active", "expected_version": 0, "staff_limit": 0, "agent_limit": 1, "channel_limit": 1, "task_limit": 1, "ai_monthly_cap": 10}
 	expect(request(owner, "GET", "/commercial", nil), 200, `"can_edit":false`)
 	expect(request(owner, "PUT", "/commercial", configure), 403, "FORBIDDEN")

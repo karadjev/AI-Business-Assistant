@@ -2,12 +2,16 @@ package config
 
 import (
 	"errors"
+	"os"
+
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/ingush"
 	"strconv"
 	"time"
 )
 
 type Agent struct {
 	Live                                                            Live
+	Lexicon                                                         *ingush.Lexicon
 	Provider, Model, Key                                            string
 	LiveEnabled                                                     bool
 	Timeout, StockFreshness                                         time.Duration
@@ -64,6 +68,17 @@ func LoadAgent(get func(string) string) (Agent, error) {
 	c.StockFreshness, e = time.ParseDuration(value(get, "INVENTORY_FRESHNESS", "24h"))
 	if e != nil || c.StockFreshness < time.Hour || c.StockFreshness > 7*24*time.Hour {
 		return c, errors.New("INVENTORY_FRESHNESS must be 1h..168h")
+	}
+	if path := get("INGUSH_LEXICON_PATH"); path != "" {
+		file, err := os.Open(path)
+		if err != nil {
+			return c, errors.New("reviewed Ingush lexicon is unavailable")
+		}
+		defer file.Close()
+		c.Lexicon, err = ingush.Load(file)
+		if err != nil {
+			return c, err
+		}
 	}
 	return c, nil
 }

@@ -367,7 +367,7 @@ func testAuditRLS(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Con
 		t.Fatal(e)
 	}
 	// Newly added tables must pass the same outsider and tenant-substitution probes.
-	if len(tables) != 82 {
+	if len(tables) != 84 {
 		t.Fatalf("tenant inventory changed: got %d; audit all new tables", len(tables))
 	}
 	// The general regression keeps conversational routing disabled to preserve its
@@ -379,7 +379,7 @@ func testAuditRLS(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Con
 	if err != nil || execTag.RowsAffected() != 1 {
 		t.Fatalf("conversation routing RLS fixture: %v", err)
 	}
-	expectedTenantTables := map[string]bool{"instagram_connections": false, "instagram_oauth_states": false, "conversation_routes": false}
+	expectedTenantTables := map[string]bool{"instagram_connections": false, "instagram_oauth_states": false, "conversation_routes": false, "knowledge_entries": false, "installment_demo_inquiries": false}
 	for _, v := range tables {
 		if _, exists := expectedTenantTables[v.name]; exists {
 			expectedTenantTables[v.name] = true

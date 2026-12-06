@@ -204,6 +204,15 @@ func seedDemo(ctx context.Context, c *pgx.Conn, run string, names ...string) err
 			version++
 		}
 	}
+	if len(names) == 1 && names[0] == "installment" {
+		if _, e = c.Exec(ctx, `INSERT INTO platform.knowledge_entries
+		    (organization_id,id,question,question_key,answer,category,status,approved_by)
+		    VALUES($1,$2,'Как передать тестовое обращение?','как передать тестовое обращение',
+		    'Для демонстрации сотрудник получает обращение после явного согласия. Используются только вымышленные данные.',
+		    'installment_demo','approved',$3) ON CONFLICT DO NOTHING`, org, demoID(run, "installment-knowledge"), users["owner"].ID); e != nil {
+			return e
+		}
+	}
 	if _, e = c.Exec(ctx, `INSERT INTO platform.catalog_events(organization_id,actor_id,resource_id,kind) VALUES($1,$2,$3,'DEMO_FIXTURE_READY')`, org, users["owner"].ID, run); e != nil {
 		return e
 	}

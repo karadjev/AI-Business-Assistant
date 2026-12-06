@@ -19,7 +19,10 @@ func TestSchemaValidation(t *testing.T) {
 	if _, e := Validate("search_products", `{"query":"S25","limit":3}`); e != nil {
 		t.Fatal(e)
 	}
-	if len(Schemas()) != 7 {
+	if _, err := Validate("lookup_approved_answer", `{"query":"Как записаться?"}`); err != nil {
+		t.Fatal(err)
+	}
+	if len(Schemas()) != 8 {
 		t.Fatal("registry incomplete")
 	}
 }

@@ -12,7 +12,7 @@ import (
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/costcontrol"
-	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/ingush"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/knowledge"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/orders"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/tenancy"
@@ -55,20 +55,9 @@ func (s Service) Create(ctx context.Context, t catalog.Tenant) (json.RawMessage,
 		return nil, e
 	}
 	defer tx.Rollback(ctx)
-	var count int
-	if e = tx.QueryRow(ctx, `SELECT count(*) FROM platform.conversations WHERE status='open' AND expires_at>now()`).Scan(&count); e != nil {
-		return nil, tenancy.Error(e)
-	}
-	if count >= 20 {
-		return nil, tenancy.Failure(429, "RATE_LIMITED", "Максимум 20 открытых тестовых диалогов")
-	}
 	id := auth.UUID()
-	_, e = tx.Exec(ctx, `INSERT INTO platform.conversations(id,organization_id,customer_id,created_by) VALUES($1,$2,$3,$4)`, id, t.OrganizationID, auth.UUID(), actor(t))
-	if e != nil {
-		return nil, tenancy.Error(e)
-	}
-	if e = event(ctx, tx, t, id, "created"); e != nil {
-		return nil, e
+	if err := createConversation(ctx, tx, t, id); err != nil {
+		return nil, err
 	}
 	result, e := s.detail(ctx, tx, id)
 	if e != nil {
@@ -78,6 +67,23 @@ func (s Service) Create(ctx context.Context, t catalog.Tenant) (json.RawMessage,
 		return nil, tenancy.Error(e)
 	}
 	return result, nil
+}
+func createConversation(ctx context.Context, tx pgx.Tx, t catalog.Tenant, id string) error {
+	var count int
+	if e := tx.QueryRow(ctx, `SELECT count(*) FROM platform.conversations WHERE status='open' AND expires_at>now()`).Scan(&count); e != nil {
+		return tenancy.Error(e)
+	}
+	if count >= 20 {
+		return tenancy.Failure(429, "RATE_LIMITED", "Максимум 20 открытых тестовых диалогов")
+	}
+	_, e := tx.Exec(ctx, `INSERT INTO platform.conversations(id,organization_id,customer_id,created_by) VALUES($1,$2,$3,$4)`, id, t.OrganizationID, auth.UUID(), actor(t))
+	if e != nil {
+		return tenancy.Error(e)
+	}
+	if e = event(ctx, tx, t, id, "created"); e != nil {
+		return e
+	}
+	return nil
 }
 func (s Service) Get(ctx context.Context, t catalog.Tenant, id string) (json.RawMessage, error) {
 	if !organizations.ValidID(id) {
@@ -312,7 +318,8 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 			}
 		}
 	}
-	if mode == "agent" && in.Role == "customer" && ingush.NeedsClarification(in.Text) {
+	language := s.Config.Lexicon.Prepare(in.Text)
+	if mode == "agent" && in.Role == "customer" && language.Uncertain {
 		mode = "human"
 		if e = event(ctx, tx, t, id, "handoff"); e != nil {
 			return nil, e
@@ -321,7 +328,33 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 			return nil, e
 		}
 	}
-	if routedInbound && mode == "agent" {
+	var business knowledge.Context
+	answered := false
+	if mode == "agent" && in.Role == "customer" && !bookingPreference {
+		business, e = knowledge.Lookup(ctx, tx, t.OrganizationID, id, language.Normalized)
+		if e != nil {
+			return nil, e
+		}
+		if business.Auto && business.Answer != nil {
+			if business.Review {
+				mode = "human"
+				if e = event(ctx, tx, t, id, "handoff"); e != nil {
+					return nil, e
+				}
+			} else {
+				reply := *business.Answer
+				if s.Provider.Mode() == "mock" {
+					reply = "[MOCK — тестовый сценарий] " + reply
+				}
+				if e = message(ctx, tx, t, id, "assistant", reply, auth.UUID(), nil,
+					map[string]any{"knowledge_entry_id": business.EntryID, "knowledge_version": business.Version, "mode": s.Provider.Mode()}); e != nil {
+					return nil, e
+				}
+				answered = true
+			}
+		}
+	}
+	if routedInbound && mode == "agent" && !answered {
 		// The stored message and its durable task commit together. The database
 		// independently verifies the inbox capability, customer and policy.
 		if _, e = tx.Exec(ctx, `SELECT platform.conversation_route_submit($1,$2,$3,$4)`,
@@ -329,7 +362,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 			return nil, tenancy.Error(e)
 		}
 	}
-	auto := mode == "agent" && in.Role == "customer" && !bookingPreference && !routedInbound
+	auto := mode == "agent" && in.Role == "customer" && !bookingPreference && !routedInbound && !answered
 	var autoEnabled bool
 	if e = tx.QueryRow(ctx, `SELECT coalesce((SELECT auto_enabled FROM platform.ai_settings WHERE organization_id=$1),true)`, t.OrganizationID).Scan(&autoEnabled); e != nil {
 		return nil, tenancy.Error(e)
@@ -401,7 +434,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		return s.Get(ctx, t, id)
 	}
 	// No database transaction is held during network/model calls.
-	runner := agent.Runner{Catalog: catalog.Service{Pool: s.Pool}, Orders: orders.Service{Pool: s.Pool, StockFreshness: s.Config.StockFreshness}, Tenant: t, ConversationID: id, Freshness: s.Config.StockFreshness, Handoff: func(ctx context.Context, _ string) error { _, e := s.Control(ctx, t, id, "human", 0); return e }}
+	runner := agent.Runner{Catalog: catalog.Service{Pool: s.Pool}, Orders: orders.Service{Pool: s.Pool, StockFreshness: s.Config.StockFreshness}, Tenant: t, ConversationID: id, BusinessModel: business.Model, Freshness: s.Config.StockFreshness, Handoff: func(ctx context.Context, _ string) error { _, e := s.Control(ctx, t, id, "human", 0); return e }}
 	modelCtx, cancel := context.WithTimeout(ctx, s.Config.Timeout)
 	started := time.Now()
 	if s.Log != nil {
@@ -454,6 +487,16 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		actualMode = "human"
 		kind = "provider_error"
 		reply = "Агент не смог безопасно завершить ответ. Диалог передан сотруднику; автоматические ответы остановлены."
+	}
+	if runError == nil && !outcome.Handoff && runner.KnowledgeQuery != "" {
+		approved, err := knowledge.Lookup(finishCtx, tx, t.OrganizationID, id, runner.KnowledgeQuery)
+		if err != nil {
+			return nil, err
+		}
+		if approved.Auto && !approved.Review && approved.Answer != nil {
+			reply = *approved.Answer
+			outcome.Cards = nil
+		}
 	}
 	if s.Provider.Mode() == "mock" {
 		reply = "[MOCK — тестовый сценарий, не настоящий интеллект] " + reply

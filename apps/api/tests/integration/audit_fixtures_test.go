@@ -76,6 +76,13 @@ func seedAuditRLSFixtures(t *testing.T, d *db.Database, admin *pgx.Conn, ctx con
 		VALUES($4,$1,$3,'capture','RUB',299000,now());
 		INSERT INTO platform.agent_pilot_access(organization_id,agent_id,expires_at)
 		VALUES($1,'sales',now()+interval '1 day')`, actor, invoice, payment)
+	exec(`WITH entry AS (
+		INSERT INTO platform.knowledge_entries(organization_id,id,question,question_key,answer,category,status,approved_by)
+		VALUES($1,gen_random_uuid(),'Test FAQ?','test faq','Synthetic audit answer','installment_demo','approved',$2)
+		RETURNING id,version
+	)
+	INSERT INTO platform.installment_demo_inquiries(organization_id,conversation_id,knowledge_id,knowledge_version)
+	SELECT $1,$3,id,version FROM entry`, actor, conversation)
 	return report
 }
 
@@ -168,6 +175,8 @@ func cleanupAuditRLSFixtures(t *testing.T, admin *pgx.Conn, org, report string) 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, err := admin.Exec(ctx, `
+		DELETE FROM platform.installment_demo_inquiries WHERE organization_id=$1;
+		DELETE FROM platform.knowledge_entries WHERE organization_id=$1;
 		DELETE FROM platform.agent_simulator_feed WHERE organization_id=$1;
 		DELETE FROM platform.agent_payment_events WHERE organization_id=$1;
 		DELETE FROM platform.agent_invoice_lines WHERE organization_id=$1;

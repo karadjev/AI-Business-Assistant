@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/knowledge"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/orders"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/tenancy"
@@ -36,6 +37,7 @@ func Schemas() []Tool {
 		name       string
 		properties map[string]any
 	}{
+		{"lookup_approved_answer", map[string]any{"query": str(300)}},
 		{"search_products", map[string]any{"query": str(200), "limit": integer(1, 3)}}, {"get_product_details", map[string]any{"product_id": id}}, {"check_inventory", map[string]any{"variant_id": id, "quantity": integer(1, 10)}}, {"get_product_price", map[string]any{"variant_id": id}}, {"create_order_request", map[string]any{"quote_id": id}}, {"get_order_status", map[string]any{"order_id": id}}, {"handoff_to_human", map[string]any{"reason": map[string]any{"type": "string", "enum": []string{"customer_request", "unknown_data", "provider_error"}}}},
 	}
 	result := []Tool{}
@@ -100,6 +102,10 @@ func Validate(name, raw string) (Arguments, error) {
 		return bad()
 	}
 	switch name {
+	case "lookup_approved_answer":
+		if knowledge.Key(in.Query) == "" || len([]rune(in.Query)) > 300 || strings.ContainsRune(in.Query, 0) {
+			return bad()
+		}
 	case "search_products":
 		if len([]rune(in.Query)) > 200 || strings.ContainsRune(in.Query, 0) || in.Limit < 1 || in.Limit > 3 {
 			return bad()
@@ -163,6 +169,8 @@ type Runner struct {
 	Handoff        func(context.Context, string) error
 	Freshness      time.Duration
 	Cards          []Card
+	BusinessModel  string
+	KnowledgeQuery string
 }
 
 func (r *Runner) details(ctx context.Context, id string) ([]Card, error) {
@@ -230,6 +238,22 @@ func (r *Runner) Execute(ctx context.Context, name, raw string) (ToolResult, err
 
 	var data any
 	switch name {
+	case "lookup_approved_answer":
+		tx, err := tenancy.Begin(ctx, r.Catalog.Pool, r.Tenant, true, true)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		defer tx.Rollback(ctx)
+		result, err := knowledge.Lookup(ctx, tx, r.Tenant.OrganizationID, r.ConversationID, in.Query)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		if result.Auto && !result.Review && result.Answer != nil {
+			r.KnowledgeQuery = in.Query
+			data = map[string]string{"approved_answer": *result.Answer}
+		} else {
+			data = map[string]bool{"found": false}
+		}
 	case "search_products":
 		result, e := r.Catalog.Customer().SearchProducts(ctx, r.Tenant, catalog.Filters{Query: in.Query, PageSize: in.Limit})
 		if e != nil {

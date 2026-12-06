@@ -12,9 +12,20 @@ export GOTELEMETRY=off NEXT_TELEMETRY_DISABLED=1 PLAYWRIGHT_BROWSERS_PATH="$tool
 unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
 
 mode=${1:-serve}
+api_port=31808
+web_port=31542
 case "$mode" in
-  checkpoint|serve) ;;
-  *) echo 'Usage: scripts/aba-demo.sh checkpoint|serve' >&2; exit 2 ;;
+  mvp-checkpoint|mvp-serve)
+    checkpoint="$root/.local/aba007/mvp-checkpoint"
+    web="$root/.local/aba007/mvp-build/apps/web"
+    api_port=31809
+    web_port=31543
+    export INGUSH_LEXICON_PATH="$tools/ingush-frequency/data/ingush_frequency_2026_11.tsv"
+    ;;
+esac
+case "$mode" in
+  checkpoint|serve|mvp-checkpoint|mvp-serve) ;;
+  *) echo 'Usage: scripts/aba-demo.sh checkpoint|serve|mvp-checkpoint|mvp-serve' >&2; exit 2 ;;
 esac
 run=$(mktemp -d "$root/.local/aba007/demo.XXXXXX")
 pids=()
@@ -27,7 +38,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 bin="$checkpoint/bin"
-if [[ "$mode" == checkpoint ]]; then
+if [[ "$mode" == *checkpoint ]]; then
   bin="$run/bin"
   mkdir "$bin"
   ABA_WEB_ROOT="$web" ABA_WEB_SOURCE="$root/apps/web" node scripts/build-env/artifacts.cjs verify
@@ -47,7 +58,7 @@ export MIGRATION_DATABASE_URL="postgresql://aba_migrator@postgres:55442/aba_test
 export DATABASE_URL="postgresql://aba_app@postgres:55442/aba_test?host=$socket&sslmode=disable"
 export ABA_BROWSER_ADMIN_DATABASE_URL="postgresql://postgres@postgres:55442/aba_test?host=$socket&sslmode=disable"
 export ABA_BROWSER_FIXTURE_BIN="$bin/browserfixture"
-export APP_ENV=test HTTP_ADDR=127.0.0.1:31808 PUBLIC_ORIGIN=http://127.0.0.1:31542
+export APP_ENV=test HTTP_ADDR="127.0.0.1:$api_port" PUBLIC_ORIGIN="http://127.0.0.1:$web_port"
 export SMTP_ADDR=127.0.0.1:1025
 export AUTH_EMAIL_KEY=$(printf '4d%.0s' {1..32})
 export LLM_PROVIDER=mock LLM_PLATFORM_BUDGET_MICRORUB=0 LLM_ENABLE_LIVE=false LLM_EXTERNAL_REQUESTS_AUTHORIZED=false LLM_KILL_SWITCH=true
@@ -61,7 +72,7 @@ export INSTAGRAM_ENABLED=false
 pids+=("$!")
 "$bin/worker" > "$run/worker.log" 2>&1 &
 pids+=("$!")
-export API_BASE_URL=http://127.0.0.1:31808 PORT=31542 HOSTNAME=127.0.0.1 SMOKE_WEB_URL="$PUBLIC_ORIGIN"
+export API_BASE_URL="http://127.0.0.1:$api_port" PORT="$web_port" HOSTNAME=127.0.0.1 SMOKE_WEB_URL="$PUBLIC_ORIGIN"
 (cd "$web/.next/standalone" && exec node server.js) > "$run/web.log" 2>&1 &
 pids+=("$!")
 for attempt in {1..70}; do
@@ -75,14 +86,19 @@ ABA_WEB_ROOT="$web" ABA_WEB_SOURCE="$web" node scripts/build-env/artifacts.cjs s
 "$bin/browserfixture" demo "$(uuidgen | tr '[:upper:]' '[:lower:]')" > "$run/dzort-group.json"
 "$bin/browserfixture" demo "$(uuidgen | tr '[:upper:]' '[:lower:]')" dzort-ruslan > "$run/dzort-ruslan.json"
 "$bin/browserfixture" demo "$(uuidgen | tr '[:upper:]' '[:lower:]')" installment > "$run/installment.json"
-if [[ "$mode" == checkpoint ]]; then
-  (cd "$web" && node node_modules/@playwright/test/cli.js test demo-production.spec.ts --global-timeout=240000 --output="$run/browser") | tee "$run/browser.log"
+if [[ "$mode" == *checkpoint ]]; then
+  specs=(demo-production.spec.ts)
+  if [[ "$mode" == mvp-checkpoint ]]; then specs+=(installment-demo.spec.ts); fi
+  (cd "$web" && node node_modules/@playwright/test/cli.js test "${specs[@]}" --global-timeout=300000 --output="$run/browser") | tee "$run/browser.log"
   mkdir "$checkpoint"
   cp -R "$bin" "$checkpoint/bin"
   (cd "$checkpoint" && shasum -a 256 bin/{api,worker,migrate,browserfixture} > binaries.sha256)
   git rev-parse HEAD > "$checkpoint/base-commit"
   git diff --binary > "$checkpoint/working-tree.patch"
   cp apps/api/migrations/00043_agent_admission.sql "$checkpoint/"
+  if [[ "$mode" == mvp-checkpoint ]]; then
+    cp apps/api/migrations/000{44,45}_*.sql "$checkpoint/"
+  fi
   printf '%s\n' "$run" > "$checkpoint/verification-run"
 else
   printf 'Login: %s/login\nSynthetic credentials and organization IDs: %s/{dzort-group,dzort-ruslan,installment}.json\n' "$PUBLIC_ORIGIN" "$run"

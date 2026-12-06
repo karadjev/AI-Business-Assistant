@@ -13820,6 +13820,334 @@
         }
       }
     },
+    "/api/v1/organizations/{id}/installment-demo": {
+      "get": {
+        "operationId": "listInstallmentDemoInquiries",
+        "summary": "Подтверждённые синтетические обращения",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Тестовое обращение или список"
+          },
+          "401": {
+            "description": "Требуется сессия"
+          },
+          "403": {
+            "description": "Операция запрещена или mock недоступен"
+          },
+          "404": {
+            "description": "Обращение не найдено"
+          },
+          "409": {
+            "description": "Нужен актуальный ответ"
+          },
+          "422": {
+            "description": "Требуется явное согласие или исправление данных"
+          },
+          "429": {
+            "description": "Превышен лимит"
+          }
+        }
+      },
+      "post": {
+        "operationId": "changeInstallmentDemoInquiry",
+        "summary": "Показ ответа, явное согласие или удаление",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Тестовое обращение или список"
+          },
+          "401": {
+            "description": "Требуется сессия"
+          },
+          "403": {
+            "description": "Операция запрещена или mock недоступен"
+          },
+          "404": {
+            "description": "Обращение не найдено"
+          },
+          "409": {
+            "description": "Нужен актуальный ответ"
+          },
+          "422": {
+            "description": "Требуется явное согласие или исправление данных"
+          },
+          "429": {
+            "description": "Превышен лимит"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "action",
+                  "conversation"
+                ],
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "preview",
+                      "consent",
+                      "delete"
+                    ]
+                  },
+                  "conversation": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "offer": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "entry": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "accepted": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/organizations/{id}/knowledge": {
+      "get": {
+        "operationId": "listKnowledgeEntries",
+        "summary": "База знаний организации для владельца",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Записи организации",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "version": {
+                        "type": "integer"
+                      },
+                      "question": {
+                        "type": "string"
+                      },
+                      "answer": {
+                        "type": "string"
+                      },
+                      "category": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "draft",
+                          "approved",
+                          "archived"
+                        ]
+                      },
+                      "updated_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "approved_by": {
+                        "type": "string",
+                        "format": "uuid",
+                        "nullable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется сессия"
+          },
+          "403": {
+            "description": "Операция запрещена"
+          },
+          "404": {
+            "description": "Организация или запись не найдена"
+          },
+          "409": {
+            "description": "Конфликт версии или вопроса"
+          },
+          "422": {
+            "description": "Некорректные данные"
+          },
+          "429": {
+            "description": "Превышен лимит"
+          }
+        }
+      },
+      "post": {
+        "operationId": "changeKnowledgeEntry",
+        "summary": "Сохранить, утвердить или архивировать запись",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Записи организации",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "version": {
+                        "type": "integer"
+                      },
+                      "question": {
+                        "type": "string"
+                      },
+                      "answer": {
+                        "type": "string"
+                      },
+                      "category": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "draft",
+                          "approved",
+                          "archived"
+                        ]
+                      },
+                      "updated_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      },
+                      "approved_by": {
+                        "type": "string",
+                        "format": "uuid",
+                        "nullable": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Требуется сессия"
+          },
+          "403": {
+            "description": "Операция запрещена"
+          },
+          "404": {
+            "description": "Организация или запись не найдена"
+          },
+          "409": {
+            "description": "Конфликт версии или вопроса"
+          },
+          "422": {
+            "description": "Некорректные данные"
+          },
+          "429": {
+            "description": "Превышен лимит"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "action"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "type": "string",
+                    "enum": [
+                      "save",
+                      "approve",
+                      "archive"
+                    ]
+                  },
+                  "id": {
+                    "type": "string"
+                  },
+                  "version": {
+                    "type": "integer"
+                  },
+                  "question": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "answer": {
+                    "type": "string",
+                    "maxLength": 850
+                  },
+                  "category": {
+                    "type": "string",
+                    "maxLength": 60
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/organizations/{id}/agent-billing": {
       "get": {
         "operationId": "getAgentBilling",

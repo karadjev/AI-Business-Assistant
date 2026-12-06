@@ -353,6 +353,16 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 		mux = old
 	}, agentruntime.Service{Pool: s.Pool, Key: s.Config.RetentionKey()}, decode, fail)
 
+	registerProtected := func(method, path string, h func(http.ResponseWriter, *http.Request, auth.Session)) {
+		old := mux
+		mux = http.NewServeMux()
+		register(path, method, true, h)
+		old.Handle(method+" "+path, mux)
+		mux = old
+	}
+	knowledgeRoutes(registerProtected, s, decode, fail)
+	installmentRoutes(registerProtected, s, chat, decode, fail)
+
 	if wa != nil {
 		whatsappRoutes(func(method, path string, h func(http.ResponseWriter, *http.Request, auth.Session)) {
 			tmp := http.NewServeMux()
