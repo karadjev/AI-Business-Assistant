@@ -119,6 +119,10 @@ func (p Compatible) Generate(ctx context.Context, r Request) (Response, error) {
 		return Response{}, errors.New("live request requires reserved budget")
 	}
 	body := map[string]any{"model": p.Model, "messages": r.Messages, "tools": r.Tools, "tool_choice": "auto", "parallel_tool_calls": false, "max_completion_tokens": r.OutputTokens, "store": false}
+	if len(r.Tools) == 1 && r.Tools[0].Function.Name == reportLanguage {
+		body["tool_choice"] = map[string]any{"type": "function", "function": map[string]string{"name": reportLanguage}}
+		body["temperature"] = 0
+	}
 	raw, e := json.Marshal(body)
 	if e != nil {
 		return Response{}, errors.New("provider request invalid")
@@ -134,7 +138,9 @@ func (p Compatible) Generate(ctx context.Context, r Request) (Response, error) {
 		if e != nil {
 			return Response{}, errors.New("provider configuration invalid")
 		}
-		request.Header.Set("Authorization", "Bearer "+p.Key)
+		if p.Key != "" {
+			request.Header.Set("Authorization", "Bearer "+p.Key)
+		}
 		request.Header.Set("Content-Type", "application/json")
 		response, e = p.Client.Do(request)
 		if e != nil {
@@ -195,6 +201,16 @@ func (p Compatible) Generate(ctx context.Context, r Request) (Response, error) {
 		if result.InputTokens < 0 || result.OutputTokens < 0 || result.OutputTokens > r.OutputTokens || result.InputTokens > r.InputTokens {
 			return Response{}, errors.New("provider usage outside limits")
 		}
+	}
+	reportOnly := len(r.Tools) == 1 && r.Tools[0].Function.Name == reportLanguage
+	if reportOnly {
+		if len(result.Calls) != 1 {
+			return Response{}, errors.New("language review report missing or ambiguous")
+		}
+		if _, e := parseLanguageReport(result.Calls[0]); e != nil {
+			return Response{}, e
+		}
+		return result, nil
 	}
 	for _, call := range result.Calls {
 		if call.Type != "function" || call.ID == "" {

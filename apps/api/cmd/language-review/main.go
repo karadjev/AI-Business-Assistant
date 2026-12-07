@@ -37,6 +37,9 @@ func main() {
 }
 
 func run(args []string, get func(string) string, output io.Writer) error {
+	if len(args) > 0 && args[0] == "local" {
+		return runLocal(args[1:], output)
+	}
 	if len(args) != 4 {
 		return errors.New("usage: language-review corpus.json case-id organization-uuid conversation-uuid")
 	}
@@ -113,26 +116,24 @@ func run(args []string, get func(string) string, output io.Writer) error {
 }
 
 func findSample(path, id string) (sample, error) {
-	file, err := os.Open(path)
+	entries, err := readCorpus(path)
 	if err != nil {
-		return sample{}, errors.New("review corpus unavailable")
-	}
-	defer file.Close()
-	var entries []sample
-	decoder := json.NewDecoder(io.LimitReader(file, 256*1024))
-	if err := decoder.Decode(&entries); err != nil || decoder.Decode(new(any)) != io.EOF {
-		return sample{}, errors.New("invalid review corpus")
+		return sample{}, err
 	}
 	for _, entry := range entries {
 		if entry.ID != id {
 			continue
 		}
-		reviewed := entry.Review == "native_verified" || (entry.Group == "ru" && entry.Review == "reviewed_russian")
-		if reviewed && entry.Reviewer != "" && entry.Text != "" && entry.Meaning != "" &&
-			entry.Intent != "" && entry.Entities != nil && entry.AcceptableReply != "" &&
-			(entry.ExpectedAction == "answer" || entry.ExpectedAction == "clarify" || entry.ExpectedAction == "handoff") {
+		if entry.reviewed() {
 			return entry, nil
 		}
 	}
 	return sample{}, errors.New("reviewed and fully annotated corpus entry required")
+}
+
+func (entry sample) reviewed() bool {
+	reviewed := entry.Review == "native_verified" || (entry.Group == "ru" && entry.Review == "reviewed_russian")
+	return reviewed && entry.Reviewer != "" && entry.Text != "" && entry.Meaning != "" &&
+		entry.Intent != "" && entry.Entities != nil && entry.AcceptableReply != "" &&
+		(entry.ExpectedAction == "answer" || entry.ExpectedAction == "clarify" || entry.ExpectedAction == "handoff")
 }
