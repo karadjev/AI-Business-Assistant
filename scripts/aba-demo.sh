@@ -16,7 +16,7 @@ api_port=31808
 web_port=31542
 case "$mode" in
   local-llm)
-    web="$root/.local/aba009/build/apps/web"
+    web="${ABA_LOCAL_WEB_ROOT:-$root/.local/aba009/build/apps/web}"
     api_port=31810
     web_port=31544
     export INGUSH_LEXICON_PATH="$tools/ingush-frequency/data/ingush_frequency_2026_11.tsv"

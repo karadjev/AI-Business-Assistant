@@ -49,6 +49,20 @@ func Lookup(ctx context.Context, tx pgx.Tx, org, conversation, question string) 
 	return result, nil
 }
 
+type FAQ struct{ Question, Answer string }
+
+func Candidates(ctx context.Context, tx pgx.Tx, org, conversation, question string) ([]FAQ, error) {
+	rows, err := tx.Query(ctx, "SELECT * FROM platform.communication_faq($1,$2,$3)", org, conversation, question)
+	if err != nil {
+		return nil, tenancy.Error(err)
+	}
+	entries, err := pgx.CollectRows(rows, pgx.RowToStructByPos[FAQ])
+	if err != nil {
+		return nil, tenancy.Error(err)
+	}
+	return entries, nil
+}
+
 func (s Service) Manage(ctx context.Context, tenant catalog.Tenant, change *Change) (json.RawMessage, error) {
 	tx, err := tenancy.Begin(ctx, s.Pool, tenant, false, false)
 	if err != nil {

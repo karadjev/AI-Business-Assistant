@@ -18586,9 +18586,18 @@
         "required": [
           "invoices",
           "active_products",
-          "auto_renew"
+          "auto_renew",
+          "access_model",
+          "test_checkout"
         ],
         "properties": {
+          "access_model": {
+            "type": "string",
+            "enum": ["individual", "legacy", "synthetic", "unavailable"]
+          },
+          "test_checkout": {
+            "type": "boolean"
+          },
           "auto_renew": {
             "type": "boolean"
           },

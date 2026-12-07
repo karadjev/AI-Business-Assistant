@@ -9,7 +9,7 @@ type Invoice = {
   id:string; amount:number; refunded:number; status:"pending"|"paid"|"partially_refunded"|"refunded";
   created_at:string; lines:{product_code:string; ends_at:string|null}[];
 };
-type Billing = {auto_renew:boolean; active_products:string[]; invoices:Invoice[]};
+type Billing = {test_checkout:boolean; access_model:"individual"|"legacy"|"synthetic"|"unavailable"; auto_renew:boolean; active_products:string[]; invoices:Invoice[]};
 const invoiceStatus = {
   pending:"Ожидает тестового платежа", paid:"Оплачен", partially_refunded:"Частичный возврат", refunded:"Возвращён",
 };
@@ -92,21 +92,25 @@ export function AgentMarketplace({org,marketplace,billing}:{org:string;marketpla
 
   return <section className="panel commercial-panel" aria-labelledby="marketplace-heading">
     <h2 id="marketplace-heading">Маркетплейс AI-агентов</h2>
+    {history?.access_model==="legacy"&&<p>Доступ предоставлен по действующему плану организации.</p>}
+    {history?.access_model==="synthetic"&&<p>В тестовой организации действует демонстрационный доступ.</p>}
+    {history?.test_checkout===false&&<p>Можно рассчитать стоимость выбранных агентов. Оплата пока недоступна.</p>}
+    {history&&<p>Доступны сейчас {history.active_products.map(code=>names[code]??code).join(", ")||"нет активных индивидуальных подписок"}</p>}
     <form onSubmit={quote} onChange={()=>{setTotal(null);setError("");}}>
       <fieldset disabled={busy}>
         <legend>Выберите агентов для расчёта</legend>
         {marketplace.products.map(product=><div key={product.agent_id}>
           <label><input type="checkbox" name="agent" value={product.code}/> {names[product.code]??product.code}
             {" · "}{money.format(product.monthly_price_kopecks/100)} в месяц</label>
+          {history?.active_products.includes(product.code)&&<span> · Активен</span>}
         </div>)}
         <button type="submit">{busy?"Подождите…":"Рассчитать стоимость"}</button>
-        {history&&<button type="submit" value="invoice">Выставить тестовый счёт</button>}
+        {history?.test_checkout&&<button type="submit" value="invoice">Выставить тестовый счёт</button>}
       </fieldset>
     </form>
     {total!==null&&<p role="status">Стоимость в месяц {money.format(total/100)}</p>}
-    {history&&<section aria-label="Тестовые счета">
+    {history?.test_checkout&&<section aria-label="Тестовые счета">
       <h3>Тестовые счета</h3>
-      <p>Доступны сейчас {history.active_products.map(code=>names[code]??code).join(", ")||"нет активных агентов"}</p>
       <button type="button" disabled={busy} onClick={()=>void billingRequest()}>Обновить счета</button>
       {history.invoices.some(invoice=>invoice.status==="paid"||invoice.status==="partially_refunded")&&
         <button type="button" disabled={busy} onClick={()=>void billingRequest({action:"renewal",auto_renew:!history.auto_renew})}>

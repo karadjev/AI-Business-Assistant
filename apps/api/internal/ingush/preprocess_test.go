@@ -28,3 +28,14 @@ func TestPrepareKeepsMeaningUnverified(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestPreparePrioritizesVerifiedSpellingHints(t *testing.T) {
+	lexicon := &Lexicon{lemmas: map[string][]Entry{
+		"один": {{Lemma: "один"}}, "два": {{Lemma: "два"}}, "три": {{Lemma: "три"}},
+		"четыре": {{Lemma: "четыре"}}, "пять": {{Lemma: "пять"}}, "Ӏала": {{Lemma: "Ӏала"}},
+	}}
+	prepared := lexicon.Prepare("один два три четыре пять 1ала")
+	if !prepared.Uncertain || len(prepared.Hints) != 5 || prepared.Hints[0].Token != "1ала" {
+		t.Fatalf("spelling hint lost after common tokens: %+v", prepared)
+	}
+}

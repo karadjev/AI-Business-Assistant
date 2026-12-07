@@ -81,9 +81,9 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 		code int
 		text string
 	}
-	request := func(actor stage23Owner, method, path string, payload body) result {
+	requestFor := func(actor stage23Owner, organization, method, path string, payload body) result {
 		raw, _ := json.Marshal(payload)
-		r := httptest.NewRequest(method, "/api/v1/organizations/"+org+path, bytes.NewReader(raw)).WithContext(ctx)
+		r := httptest.NewRequest(method, "/api/v1/organizations/"+organization+path, bytes.NewReader(raw)).WithContext(ctx)
 		r.Header.Set("Origin", "http://127.0.0.1:3000")
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-CSRF-Token", actor.csrf)
@@ -92,12 +92,45 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 		handler.ServeHTTP(rec, r)
 		return result{rec.Code, rec.Body.String()}
 	}
+	request := func(actor stage23Owner, method, path string, payload body) result {
+		return requestFor(actor, org, method, path, payload)
+	}
 	expect := func(got result, code int, text string) {
 		t.Helper()
 		if got.code != code || !strings.Contains(got.text, text) {
 			t.Fatalf("status=%d expected=%d body=%s", got.code, code, got.text)
 		}
 	}
+	t.Run("unsubscribed-organizations-and-existing-plan", func(t *testing.T) {
+		real, err := (organizations.Service{Pool: database.Pool}).Create(ctx, owner.tenant.Session, "Synthetic commercial org", "Europe/Moscow")
+		if err != nil {
+			t.Fatal(err)
+		}
+		state := func() result { return requestFor(owner, real.ID, "GET", "/agent-billing", nil) }
+		expect(state(), 200, `"test_checkout":false`)
+		expect(state(), 200, `"access_model":"unavailable"`)
+		expect(requestFor(foreign, real.ID, "GET", "/agent-billing", nil), 403, "FORBIDDEN")
+		expect(requestFor(owner, real.ID, "POST", "/agent-billing", body{
+			"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"SALES"},
+		}), 403, "FORBIDDEN")
+		var allowed bool
+		check := func(want bool) {
+			t.Helper()
+			if err := admin.QueryRow(ctx, `SELECT platform.agent_billing_allowed($1,'sales',NULL,clock_timestamp())`, real.ID).Scan(&allowed); err != nil || allowed != want {
+				t.Fatalf("sales admitted=%t want=%t err=%v", allowed, want, err)
+			}
+		}
+		check(false)
+		if _, err := admin.Exec(ctx, `INSERT INTO platform.commercial_subscriptions(organization_id,plan_code,status) VALUES($1,'standard','active')`, real.ID); err != nil {
+			t.Fatal(err)
+		}
+		expect(state(), 200, `"access_model":"legacy"`)
+		check(true)
+		if _, err := admin.Exec(ctx, `UPDATE platform.commercial_subscriptions SET status='paused' WHERE organization_id=$1`, real.ID); err != nil {
+			t.Fatal(err)
+		}
+		check(false)
+	})
 	t.Run("approved-knowledge-and-tenant-boundary", func(t *testing.T) {
 		const question = "Как работает тестовый офис?"
 		const response = "SYNTHETIC — тестовый офис открыт по будням."
@@ -251,10 +284,6 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	expect(request(owner, "GET", "/commercial", nil), 200, `"ai_exposure":6`)
-	configure["expected_version"] = 2
-	configure["status"] = "paused"
-	expect(request(owner, "PUT", "/commercial", configure), 200, `"status":"paused"`)
-	expect(task("business_manager", "plan", auth.UUID()), 429, "приостановлена")
 	// Model a specialist enqueue failing during completion, after the task has been claimed.
 	// This trigger is installed only in the isolated test database.
 	_, err = admin.Exec(ctx, `CREATE FUNCTION platform.test_reject_commercial_finish() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -273,6 +302,10 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 	WHERE organization_id=$1 AND status='failed' AND error_code='denied'`, org).Scan(&terminal); err != nil || terminal != 1 {
 		t.Fatalf("expected terminal worker denial without a retry: %d %v", terminal, err)
 	}
+	configure["expected_version"] = 2
+	configure["status"] = "paused"
+	expect(request(owner, "PUT", "/commercial", configure), 200, `"status":"paused"`)
+	expect(task("business_manager", "plan", auth.UUID()), 403, "AGENT_ENTITLEMENT_REQUIRED")
 	var events int
 	if err = admin.QueryRow(ctx, "SELECT count(*) FROM platform.commercial_audit WHERE organization_id=$1", org).Scan(&events); err != nil || events != 3 {
 		t.Fatalf("audit=%d err=%v", events, err)

@@ -452,6 +452,20 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 					}
 				}
 			}
+			candidates, err := knowledge.Candidates(ctx, tx, t.OrganizationID, id, language.Normalized)
+			if err != nil {
+				return nil, err
+			}
+			for _, entry := range candidates {
+				if len(approvedFAQ) >= 5 {
+					break
+				}
+				n := len(entry.Question) + len(entry.Answer)
+				if _, exists := approvedFAQ[entry.Question]; !exists && size+n <= 2300 {
+					approvedFAQ[entry.Question] = entry.Answer
+					size += n
+				}
+			}
 		}
 	}
 	if e = tx.Commit(ctx); e != nil {

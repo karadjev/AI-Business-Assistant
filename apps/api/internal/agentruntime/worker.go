@@ -14,6 +14,7 @@ import (
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/specialists"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/tenancy"
 )
 
 type claimed struct {
@@ -217,6 +218,14 @@ func (a *attempt) Load(ctx context.Context, s af.Scope, id string) (af.Configura
 }
 func (a *attempt) Check(ctx context.Context, s af.Scope, permission string) error {
 	if s != a.scope || permission != a.permission {
+		return af.ErrDenied
+	}
+	var active bool
+	if err := a.service.Pool.QueryRow(ctx, "SELECT platform.agent_verify_lease($1,$2,$3)",
+		a.job.OrganizationID, a.job.ID, a.lease).Scan(&active); err != nil {
+		return tenancy.Error(err)
+	}
+	if !active {
 		return af.ErrDenied
 	}
 	return ctx.Err()

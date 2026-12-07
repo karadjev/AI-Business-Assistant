@@ -89,6 +89,9 @@ func TestDatabaseAndMigrations(t *testing.T) {
 		t.Fatal("runtime can perform DDL")
 	}
 	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
+		t.Fatal("subscription and language admission schema down", e)
+	}
+	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
 		t.Fatal("installment demo schema down", e)
 	}
 	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {

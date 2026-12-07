@@ -56,8 +56,7 @@ func (r staffWorkflowReader) CheckWorkflowScope(ctx context.Context, scope af.Sc
 	}
 	defer tx.Rollback(ctx)
 	var active bool
-	err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM platform.conversations
-	    WHERE organization_id=$1 AND id=$2 AND status='open' AND expires_at>statement_timestamp())`,
+	err = tx.QueryRow(ctx, "SELECT platform.agent_staff_workflow_allowed($1,$2)",
 		scope.TenantID, scope.ConversationID).Scan(&active)
 	if err != nil {
 		return tenancy.Error(err)
