@@ -31,3 +31,29 @@ func TestAgentConfiguration(t *testing.T) {
 		}
 	}
 }
+
+func TestLoopbackLLMAdmission(t *testing.T) {
+	values := map[string]string{
+		"APP_ENV": "test", "LLM_PROVIDER": "openai_compatible", "LLM_MODEL": "qwen-local",
+		"LLM_LOCAL_BASE_URL": "http://127.0.0.1:8080/v1", "LLM_TIMEOUT": "20s",
+	}
+	load := func() (Agent, error) {
+		return LoadAgent(func(key string) string { return values[key] })
+	}
+	got, err := load()
+	if err != nil || got.LocalBaseURL == "" || got.Live.Ready() {
+		t.Fatalf("isolated local model admission: %v", err)
+	}
+	for key, bad := range map[string]string{
+		"APP_ENV": "staging", "LLM_LOCAL_BASE_URL": "http://192.168.0.2:8080/v1",
+		"LLM_EXTERNAL_REQUESTS_AUTHORIZED": "true", "LLM_ENABLE_LIVE": "true",
+		"LLM_PLATFORM_BUDGET_MICRORUB": "1", "LLM_TIMEOUT": "30s",
+	} {
+		before := values[key]
+		values[key] = bad
+		if _, err := load(); err == nil {
+			t.Errorf("unsafe combination accepted: %s", key)
+		}
+		values[key] = before
+	}
+}

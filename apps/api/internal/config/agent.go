@@ -2,17 +2,18 @@ package config
 
 import (
 	"errors"
+	"net/url"
 	"os"
-
-	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/ingush"
 	"strconv"
 	"time"
+
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/ingush"
 )
 
 type Agent struct {
 	Live                                                            Live
 	Lexicon                                                         *ingush.Lexicon
-	Provider, Model, Key                                            string
+	Provider, Model, Key, LocalBaseURL                              string
 	LiveEnabled                                                     bool
 	Timeout, StockFreshness                                         time.Duration
 	MaxCalls, InputTokens, OutputTokens, DailyRequests, DailyTokens int
@@ -35,6 +36,18 @@ func LoadAgent(get func(string) string) (Agent, error) {
 		return c, errors.New("LLM_ENABLE_LIVE invalid")
 	}
 	c.LiveEnabled = enabled
+	c.LocalBaseURL = get("LLM_LOCAL_BASE_URL")
+	if c.LocalBaseURL != "" {
+		if get("APP_ENV") != "test" || c.Provider != "openai_compatible" || c.Model == "" ||
+			len(c.Model) > 128 || c.Key != "" || enabled || c.Live.ExternalAuthorized || !c.Live.Kill ||
+			c.Live.BaseURL != "" || len(c.Live.AllowedBases) != 0 || c.Live.PlatformMicroRUB != 0 ||
+			c.Live.InputRate != 0 || c.Live.OutputRate != 0 {
+			return c, errors.New("loopback LLM requires an isolated test configuration with external calls disabled")
+		}
+		if err := ValidateLoopbackLLM(c.LocalBaseURL); err != nil {
+			return c, err
+		}
+	}
 	if c.Provider != "mock" && c.Provider != "openai_compatible" && c.Provider != "disabled" {
 		return c, errors.New("LLM_PROVIDER invalid")
 	}
@@ -44,7 +57,7 @@ func LoadAgent(get func(string) string) (Agent, error) {
 	if c.Provider == "disabled" && (enabled || c.Key != "" || c.Live.ExternalAuthorized) {
 		return c, errors.New("disabled LLM cannot load live credentials or authorization")
 	}
-	if c.Provider == "openai_compatible" && (!enabled || c.Model == "" || c.Key == "" || !c.Live.Ready()) {
+	if c.Provider == "openai_compatible" && c.LocalBaseURL == "" && (!enabled || c.Model == "" || c.Key == "" || !c.Live.Ready()) {
 		return c, errors.New("live LLM requires explicit opt-in, model and key")
 	}
 	if c.Provider == "mock" {
@@ -62,8 +75,12 @@ func LoadAgent(get func(string) string) (Agent, error) {
 		*entry.target = n
 	}
 	c.Timeout, e = time.ParseDuration(value(get, "LLM_TIMEOUT", "2s"))
-	if e != nil || c.Timeout < time.Millisecond || c.Timeout > 3*time.Second {
-		return c, errors.New("LLM_TIMEOUT must be 1ms..3s")
+	maxTimeout := 3 * time.Second
+	if c.LocalBaseURL != "" {
+		maxTimeout = 20 * time.Second
+	}
+	if e != nil || c.Timeout < time.Millisecond || c.Timeout > maxTimeout {
+		return c, errors.New("LLM_TIMEOUT exceeds the allowed range")
 	}
 	c.StockFreshness, e = time.ParseDuration(value(get, "INVENTORY_FRESHNESS", "24h"))
 	if e != nil || c.StockFreshness < time.Hour || c.StockFreshness > 7*24*time.Hour {
@@ -81,4 +98,17 @@ func LoadAgent(get func(string) string) (Agent, error) {
 		}
 	}
 	return c, nil
+}
+
+func ValidateLoopbackLLM(base string) error {
+	u, err := url.Parse(base)
+	if err != nil || u.Scheme != "http" || u.Hostname() != "127.0.0.1" || u.User != nil ||
+		u.Path != "/v1" || u.RawPath != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return errors.New("local LLM requires http://127.0.0.1:<port>/v1")
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil || port < 1024 || port > 65535 {
+		return errors.New("invalid loopback LLM port")
+	}
+	return nil
 }

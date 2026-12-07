@@ -102,12 +102,20 @@ type Compatible struct {
 	Client               *http.Client
 	RequireBudget        bool
 	Retries              int
+	loopback             bool
 }
 
 func (Compatible) Mode() string { return "live" }
 func NewProvider(c config.Agent) Provider {
 	if c.Provider == "mock" {
 		return Mock{}
+	}
+	if c.LocalBaseURL != "" {
+		provider, err := localReviewProvider(c.LocalBaseURL, c.Model)
+		if err != nil {
+			return Denied{}
+		}
+		return provider
 	}
 	if !c.LiveEnabled || !c.Live.Ready() || c.Key == "" || c.Model == "" {
 		return Denied{}
@@ -119,9 +127,17 @@ func (p Compatible) Generate(ctx context.Context, r Request) (Response, error) {
 		return Response{}, errors.New("live request requires reserved budget")
 	}
 	body := map[string]any{"model": p.Model, "messages": r.Messages, "tools": r.Tools, "tool_choice": "auto", "parallel_tool_calls": false, "max_completion_tokens": r.OutputTokens, "store": false}
-	if len(r.Tools) == 1 && r.Tools[0].Function.Name == reportLanguage {
-		body["tool_choice"] = map[string]any{"type": "function", "function": map[string]string{"name": reportLanguage}}
+	if p.loopback {
 		body["temperature"] = 0
+	}
+	specialTool := ""
+	if len(r.Tools) == 1 {
+		name := r.Tools[0].Function.Name
+		if name == reportLanguage || p.loopback && name == localDecisionTool {
+			specialTool = name
+			body["tool_choice"] = map[string]any{"type": "function", "function": map[string]string{"name": name}}
+			body["temperature"] = 0
+		}
 	}
 	raw, e := json.Marshal(body)
 	if e != nil {
@@ -202,8 +218,14 @@ func (p Compatible) Generate(ctx context.Context, r Request) (Response, error) {
 			return Response{}, errors.New("provider usage outside limits")
 		}
 	}
-	reportOnly := len(r.Tools) == 1 && r.Tools[0].Function.Name == reportLanguage
-	if reportOnly {
+	if specialTool == localDecisionTool {
+		// The orchestration layer validates against this request's dynamic FAQ choices.
+		if len(result.Calls) != 1 || result.Calls[0].Function.Name != specialTool {
+			return Response{}, errors.New("local model decision missing or ambiguous")
+		}
+		return result, nil
+	}
+	if specialTool == reportLanguage {
 		if len(result.Calls) != 1 {
 			return Response{}, errors.New("language review report missing or ambiguous")
 		}

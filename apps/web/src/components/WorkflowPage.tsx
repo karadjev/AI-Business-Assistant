@@ -27,7 +27,7 @@ export async function WorkflowPage({view,query,id}:{view:"chat"|"orders"|"order"
   return <>
    <nav className="section-tabs channel-tabs" aria-label="Фильтр каналов">{[["","Все каналы"],["telegram","Telegram"],["whatsapp","WhatsApp"],["instagram","Instagram"]].map(([channel,label])=><Link prefetch={false} aria-current={(query.channel??"")===channel?"page":undefined} key={channel} href={`/dashboard/conversations?org=${org.id}&channel=${channel}`}>{label}</Link>)}</nav>
    {agent.data.mode==="mock"&&<Link prefetch={false} href={`/dashboard/installment-demo?org=${org.id}`}>Тестовые предварительные обращения</Link>}
-   <Workflows key={org.id+":"+JSON.stringify(detail.data)} org={org} organizations={list} view={view} conversations={result.data.items} conversation={detail.data} mode={agent.data.mode}/>
+   <Workflows key={org.id+":"+JSON.stringify(detail.data)} org={org} organizations={list} view={view} conversations={result.data.items} conversation={detail.data} mode={agent.data.mode} localModel={agent.data.local===true}/>
    <nav className="section-tabs" aria-label="Страницы обращений">{page>1&&<Link href={inboxURL(page-1)}>Предыдущая</Link>}{result.data.items.length===20&&page<9999&&<Link href={inboxURL(page+1)}>Следующая</Link>}</nav>
    {chosen && detail.data?.status === "open" && detail.data.channel === "internal_chat" && <InboxServiceBooking key={chosen} org={org.id} conversation={chosen}/>}
    <InboxReview key={chosen??org.id} org={org.id} conversation={chosen} owner={org.role==="owner"} enabled={inbox.data.review_enabled} details={review.data as InboxDetails|undefined}/>

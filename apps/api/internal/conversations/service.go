@@ -194,7 +194,7 @@ func (s Service) State(ctx context.Context, t catalog.Tenant) (map[string]any, e
 		return nil, e
 	}
 	defer tx.Rollback(ctx)
-	return map[string]any{"mode": s.Provider.Mode(), "provider": s.Config.Provider, "model": s.Config.Model, "max_tool_calls": s.Config.MaxCalls, "max_iterations": 2, "input_tokens": s.Config.InputTokens, "output_tokens": s.Config.OutputTokens, "daily_requests": s.Config.DailyRequests, "daily_tokens": s.Config.DailyTokens, "quote_ttl_seconds": 300, "inventory_freshness_seconds": int(s.Config.StockFreshness.Seconds()), "retention_days": 7}, nil
+	return map[string]any{"mode": s.Provider.Mode(), "local": s.Config.LocalBaseURL != "", "provider": s.Config.Provider, "model": s.Config.Model, "max_tool_calls": s.Config.MaxCalls, "max_iterations": 2, "input_tokens": s.Config.InputTokens, "output_tokens": s.Config.OutputTokens, "daily_requests": s.Config.DailyRequests, "daily_tokens": s.Config.DailyTokens, "quote_ttl_seconds": 300, "inventory_freshness_seconds": int(s.Config.StockFreshness.Seconds()), "retention_days": 7}, nil
 }
 func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendInput) (json.RawMessage, error) {
 	if in.Role == "" {
@@ -319,7 +319,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		}
 	}
 	language := s.Config.Lexicon.Prepare(in.Text)
-	if mode == "agent" && in.Role == "customer" && language.Uncertain {
+	if mode == "agent" && in.Role == "customer" && language.Uncertain && s.Config.LocalBaseURL == "" {
 		mode = "human"
 		if e = event(ctx, tx, t, id, "handoff"); e != nil {
 			return nil, e
@@ -335,13 +335,13 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		if e != nil {
 			return nil, e
 		}
-		if business.Auto && business.Answer != nil {
+		if business.Auto && (business.Answer != nil || s.Config.LocalBaseURL != "") {
 			if business.Review {
 				mode = "human"
 				if e = event(ctx, tx, t, id, "handoff"); e != nil {
 					return nil, e
 				}
-			} else {
+			} else if s.Config.LocalBaseURL == "" {
 				reply := *business.Answer
 				if s.Provider.Mode() == "mock" {
 					reply = "[MOCK — тестовый сценарий] " + reply
@@ -367,7 +367,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	if e = tx.QueryRow(ctx, `SELECT coalesce((SELECT auto_enabled FROM platform.ai_settings WHERE organization_id=$1),true)`, t.OrganizationID).Scan(&autoEnabled); e != nil {
 		return nil, tenancy.Error(e)
 	}
-	if auto && !autoEnabled {
+	if auto && (!autoEnabled || s.Config.LocalBaseURL != "" && !business.Auto) {
 		auto = false
 		mode = "human"
 	}
@@ -392,7 +392,11 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		}
 	}
 
-	_, e = tx.Exec(ctx, `UPDATE platform.conversations SET version=version+1,control_mode=$2,message_count=message_count+1,updated_at=now(),in_flight=CASE WHEN $3 THEN $4::uuid ELSE NULL END,lease_until=CASE WHEN $3 THEN now()+interval '10 seconds' ELSE NULL END WHERE id=$1`, id, mode, auto, runID)
+	leaseSeconds := 10.0
+	if s.Config.LocalBaseURL != "" {
+		leaseSeconds = max(10, s.Config.Timeout.Seconds()+3)
+	}
+	_, e = tx.Exec(ctx, `UPDATE platform.conversations SET version=version+1,control_mode=$2,message_count=message_count+1,updated_at=now(),in_flight=CASE WHEN $3 THEN $4::uuid ELSE NULL END,lease_until=CASE WHEN $3 THEN now()+make_interval(secs=>$5) ELSE NULL END WHERE id=$1`, id, mode, auto, runID, leaseSeconds)
 	if e != nil {
 		return nil, tenancy.Error(e)
 	}
@@ -406,6 +410,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		}
 	}
 	history := []agent.Message{}
+	approvedFAQ := make(map[string]string)
 	if auto {
 		rows, e := tx.Query(ctx, `SELECT role,content FROM (SELECT role,content,created_at,id FROM platform.messages WHERE conversation_id=$1 AND role IN ('customer','assistant') ORDER BY created_at DESC,id LIMIT 10) x ORDER BY created_at,id`, id)
 		if e != nil {
@@ -426,6 +431,28 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		if rows.Err() != nil {
 			return nil, tenancy.Error(rows.Err())
 		}
+		if s.Config.LocalBaseURL != "" {
+			// Only currently approved answers in the scoped conversation are sent.
+			// Resolve exact recent questions, including the current customer turn.
+			size := 0
+			for i := len(history) - 1; i >= 0 && len(approvedFAQ) < 3; i-- {
+				turn := history[i]
+				if turn.Role != "user" {
+					continue
+				}
+				scoped, err := knowledge.Lookup(ctx, tx, t.OrganizationID, id, s.Config.Lexicon.Prepare(turn.Content).Normalized)
+				if err != nil {
+					return nil, err
+				}
+				if scoped.Answer != nil && scoped.Auto && !scoped.Review &&
+					size+len(turn.Content)+len(*scoped.Answer) <= 2300 {
+					if _, seen := approvedFAQ[turn.Content]; !seen {
+						approvedFAQ[turn.Content] = *scoped.Answer
+						size += len(turn.Content) + len(*scoped.Answer)
+					}
+				}
+			}
+		}
 	}
 	if e = tx.Commit(ctx); e != nil {
 		return nil, tenancy.Error(e)
@@ -434,7 +461,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		return s.Get(ctx, t, id)
 	}
 	// No database transaction is held during network/model calls.
-	runner := agent.Runner{Catalog: catalog.Service{Pool: s.Pool}, Orders: orders.Service{Pool: s.Pool, StockFreshness: s.Config.StockFreshness}, Tenant: t, ConversationID: id, BusinessModel: business.Model, Freshness: s.Config.StockFreshness, Handoff: func(ctx context.Context, _ string) error { _, e := s.Control(ctx, t, id, "human", 0); return e }}
+	runner := agent.Runner{Catalog: catalog.Service{Pool: s.Pool}, Orders: orders.Service{Pool: s.Pool, StockFreshness: s.Config.StockFreshness}, Tenant: t, ConversationID: id, BusinessModel: business.Model, Industry: business.Industry, ApprovedFAQ: approvedFAQ, Freshness: s.Config.StockFreshness, Handoff: func(ctx context.Context, _ string) error { _, e := s.Control(ctx, t, id, "human", 0); return e }}
 	modelCtx, cancel := context.WithTimeout(ctx, s.Config.Timeout)
 	started := time.Now()
 	if s.Log != nil {
@@ -444,7 +471,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	outcome, runError := agent.Run(modelCtx, provider, s.Config, history, &runner)
 	elapsed := time.Since(started).Milliseconds()
 	if s.Log != nil {
-		s.Log.Info("agent_cycle_finished", "correlation_id", runID, "mode", s.Provider.Mode(), "duration_ms", elapsed, "tool_calls", outcome.ToolCalls, "success", runError == nil)
+		s.Log.Info("agent_cycle_finished", "correlation_id", runID, "mode", s.Provider.Mode(), "local", s.Config.LocalBaseURL != "", "duration_ms", elapsed, "tool_calls", outcome.ToolCalls, "success", runError == nil)
 	}
 	cancel()
 	// Independent bounded finalization permits safe handoff even if caller cancelled.
@@ -498,6 +525,9 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 			outcome.Cards = nil
 		}
 	}
+	if outcome.Clarify && runError == nil && !outcome.Handoff {
+		reply = "Уточните, пожалуйста, какой вопрос об организации вас интересует. При необходимости подключу сотрудника."
+	}
 	if s.Provider.Mode() == "mock" {
 		reply = "[MOCK — тестовый сценарий, не настоящий интеллект] " + reply
 	}
@@ -509,7 +539,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		actualMode, kind = "human", "handoff"
 		e = message(finishCtx, tx, t, id, "system", "Доступ агента поддержки истёк. Диалог передан сотруднику.", auth.UUID(), nil, nil)
 	} else {
-		e = message(finishCtx, tx, t, id, "assistant", reply, auth.UUID(), nil, map[string]any{"cards": outcome.Cards, "mode": s.Provider.Mode(), "handoff_notice": actualMode == "human"})
+		e = message(finishCtx, tx, t, id, "assistant", reply, auth.UUID(), nil, map[string]any{"cards": outcome.Cards, "mode": s.Provider.Mode(), "local": s.Config.LocalBaseURL != "", "handoff_notice": actualMode == "human"})
 	}
 	if e != nil {
 		return nil, e

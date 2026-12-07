@@ -171,6 +171,8 @@ type Runner struct {
 	Cards          []Card
 	BusinessModel  string
 	KnowledgeQuery string
+	ApprovedFAQ    map[string]string
+	Industry       string
 }
 
 func (r *Runner) details(ctx context.Context, id string) ([]Card, error) {

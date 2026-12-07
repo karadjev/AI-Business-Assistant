@@ -51,8 +51,8 @@ func TestLocalReviewCompatibleWireAndRedirect(t *testing.T) {
 			!strings.Contains(payload.Messages[1].Content, "09:00") {
 			t.Errorf("unexpected synthetic review payload")
 		}
-		arguments, _ := json.Marshal(map[string]string{"meaning": "Часы работы", "intent": "knowledge_lookup",
-			"entities": `{"office":"тестовый"}`, "russian_reply": "Открыто с 09:00.", "action": "answer"})
+		arguments, _ := json.Marshal(map[string]any{"meaning": "Часы работы", "intent": "knowledge_lookup",
+			"entities": []map[string]string{{"name": "office", "value": "тестовый"}}, "russian_reply": "Открыто с 09:00.", "action": "answer"})
 		var call Call
 		call.Type, call.ID = "function", "fixture"
 		call.Function.Name, call.Function.Arguments = reportLanguage, string(arguments)
@@ -76,5 +76,24 @@ func TestLocalReviewCompatibleWireAndRedirect(t *testing.T) {
 	cfg.Model = "redirect"
 	if _, _, err = LocalReview(context.Background(), srv.URL+"/v1", cfg, history, contextData); err == nil {
 		t.Fatal("redirect followed")
+	}
+}
+
+func TestLocalDecisionCannotSelectForeignFAQOrBusinessAction(t *testing.T) {
+	var call Call
+	call.ID, call.Type, call.Function.Name = "synthetic", "function", localDecisionTool
+	for _, input := range []string{
+		`{"decision":"faq_2"}`,
+		`{"decision":"create_order_request"}`,
+		`{"decision":"faq_1","organization_id":"other-tenant"}`,
+	} {
+		call.Function.Arguments = input
+		if _, err := parseLocalDecision(call, []string{"clarify", "handoff", "faq_1"}); err == nil {
+			t.Fatalf("out-of-scope decision accepted: %s", input)
+		}
+	}
+	call.Function.Arguments = `{"decision":"faq_1"}`
+	if decision, err := parseLocalDecision(call, []string{"clarify", "handoff", "faq_1"}); err != nil || decision != "faq_1" {
+		t.Fatalf("approved FAQ key rejected: %q, %v", decision, err)
 	}
 }

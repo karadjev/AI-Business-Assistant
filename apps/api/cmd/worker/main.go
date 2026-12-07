@@ -60,6 +60,11 @@ func execute() error {
 	if e != nil {
 		return e
 	}
+	if agentConfig.LocalBaseURL != "" {
+		if e = database.RequireSynthetic(ctx); e != nil {
+			return e
+		}
+	}
 	tg := telegram.Service{Log: log, Pool: database.Pool, Config: tc, Transport: telegram.NewTransport(tc), Chat: &conversations.Service{Pool: database.Pool, Config: agentConfig, Provider: agent.NewProvider(agentConfig), Log: log}}
 	agents := agentruntime.Service{Pool: database.Pool, Key: ac.RetentionKey()}
 	if os.Getenv("CONVERSATIONAL_ORCHESTRATION_ENABLED") == "true" {
@@ -131,12 +136,18 @@ func execute() error {
 				name string
 				q    channel.Queue
 			}{{"telegram", tg}, {"whatsapp", wa}, {"instagram", ig}} {
-				if _, err := ch.q.ProcessOne(job); err != nil && ctx.Err() == nil {
+				channelJob, finish := job, func() {}
+				if agentConfig.LocalBaseURL != "" {
+					channelJob, finish = context.WithTimeout(ctx, agentConfig.Timeout+4*time.Second)
+				}
+				_, err := ch.q.ProcessOne(channelJob)
+				if err != nil && ctx.Err() == nil {
 					log.Warn("channel_processing_unavailable", "channel", ch.name)
 				}
-				if _, err := ch.q.SendOne(job); err != nil && ctx.Err() == nil {
+				if _, err := ch.q.SendOne(channelJob); err != nil && ctx.Err() == nil {
 					log.Warn("channel_delivery_unavailable", "channel", ch.name)
 				}
+				finish()
 			}
 			_, e = service.DeliverOne(job)
 			cancel()

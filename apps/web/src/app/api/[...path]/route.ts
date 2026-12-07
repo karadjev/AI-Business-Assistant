@@ -90,7 +90,10 @@ async function proxy(request:Request,{params}:{params:Promise<{path:string[]}>})
   body=new Uint8Array(size);let offset=0;for(const chunk of chunks){body.set(chunk,offset);offset+=chunk.length;}
  }
  try{
-  const response=await fetch(`${apiBaseURL()}/api/${path}${new URL(request.url).search}`,{method:request.method,headers,body:body?Buffer.from(body):undefined,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(5000)});
+  const base=apiBaseURL();
+  const localMessage=process.env.ABA_LOCAL_LLM_TEST==="true"&&/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(base)&&
+   request.method==="POST"&&/^v1\/organizations\/[0-9a-f-]{36}\/conversations\/[0-9a-f-]{36}\/messages$/.test(path);
+  const response=await fetch(`${base}/api/${path}${new URL(request.url).search}`,{method:request.method,headers,body:body?Buffer.from(body):undefined,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(localMessage?28000:5000)});
   const out=new Headers({"Cache-Control":"no-store","Content-Type":"application/json; charset=utf-8"});
   for(const cookie of response.headers.getSetCookie())out.append("Set-Cookie",cookie);
   for(const name of ["X-Request-ID","Retry-After"]){const value=response.headers.get(name);if(value)out.set(name,value);}

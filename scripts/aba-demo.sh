@@ -15,6 +15,12 @@ mode=${1:-serve}
 api_port=31808
 web_port=31542
 case "$mode" in
+  local-llm)
+    web="$root/.local/aba009/build/apps/web"
+    api_port=31810
+    web_port=31544
+    export INGUSH_LEXICON_PATH="$tools/ingush-frequency/data/ingush_frequency_2026_11.tsv"
+    ;;
   mvp-checkpoint|mvp-serve)
     checkpoint="$root/.local/aba007/mvp-checkpoint"
     web="$root/.local/aba007/mvp-build/apps/web"
@@ -24,8 +30,8 @@ case "$mode" in
     ;;
 esac
 case "$mode" in
-  checkpoint|serve|mvp-checkpoint|mvp-serve) ;;
-  *) echo 'Usage: scripts/aba-demo.sh checkpoint|serve|mvp-checkpoint|mvp-serve' >&2; exit 2 ;;
+  checkpoint|serve|mvp-checkpoint|mvp-serve|local-llm) ;;
+  *) echo 'Usage: scripts/aba-demo.sh checkpoint|serve|mvp-checkpoint|mvp-serve|local-llm' >&2; exit 2 ;;
 esac
 run=$(mktemp -d "$root/.local/aba007/demo.XXXXXX")
 pids=()
@@ -38,7 +44,7 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 bin="$checkpoint/bin"
-if [[ "$mode" == *checkpoint ]]; then
+if [[ "$mode" == *checkpoint || "$mode" == local-llm ]]; then
   bin="$run/bin"
   mkdir "$bin"
   ABA_WEB_ROOT="$web" ABA_WEB_SOURCE="$root/apps/web" node scripts/build-env/artifacts.cjs verify
@@ -67,6 +73,12 @@ export TELEGRAM_ENCRYPTION_KEY=$(printf '6d%.0s' {1..32})
 export WHATSAPP_ENCRYPTION_KEY=$(printf '7e%.0s' {1..32})
 export WHATSAPP_LIVE_ENABLED=false WHATSAPP_EXTERNAL_REQUESTS_AUTHORIZED=false WHATSAPP_MONETARY_BUDGET_RUB=0 WHATSAPP_SENDING_KILL_SWITCH=true
 export INSTAGRAM_ENABLED=false
+if [[ "$mode" == local-llm ]]; then
+  printf '%s\n' "$$" > "$root/.local/aba009/avero.pid"
+  export LLM_PROVIDER=openai_compatible LLM_MODEL=qwen3-4b-q4-k-m
+  export LLM_LOCAL_BASE_URL=http://127.0.0.1:8080/v1
+  export LLM_INPUT_TOKENS=6000 LLM_OUTPUT_TOKENS=88 LLM_TIMEOUT=20s REQUEST_TIMEOUT=25s ABA_LOCAL_LLM_TEST=true
+fi
 "$bin/migrate" up > "$run/migrate.log" 2>&1
 "$bin/api" > "$run/api.log" 2>&1 &
 pids+=("$!")

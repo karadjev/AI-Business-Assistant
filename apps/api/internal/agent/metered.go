@@ -21,6 +21,12 @@ func (p Metered) Generate(ctx context.Context, r Request) (Response, error) {
 	if p.Mode() == "mock" {
 		return p.Provider.Generate(ctx, r)
 	}
+	if local, ok := p.Provider.(Compatible); ok && local.loopback &&
+		p.Ledger.Config.LocalBaseURL != "" && local.Endpoint == p.Ledger.Config.LocalBaseURL+"/chat/completions" {
+		// The separate loopback transport performs no billed external requests.
+		// Conversation token quotas are still enforced by the caller.
+		return local.Generate(ctx, r)
+	}
 	id, e := p.Ledger.Reserve(ctx, p.Tenant, p.ConversationID, r.InputTokens, r.OutputTokens, 1+p.Ledger.Config.Live.Retries)
 	if e != nil {
 		return Response{}, e

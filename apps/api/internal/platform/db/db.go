@@ -61,3 +61,14 @@ func (d *Database) Ready(ctx context.Context) error {
 	return nil
 }
 func (d *Database) Close() { d.Pool.Close() }
+
+func (d *Database) RequireSynthetic(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, d.Timeout)
+	defer cancel()
+	var marker, database string
+	err := d.Pool.QueryRow(ctx, "SELECT marker,current_database() FROM platform.test_safety WHERE singleton").Scan(&marker, &database)
+	if err != nil || marker != "aba-synthetic-isolated" || database != "aba_test" {
+		return errors.New("loopback LLM requires a separately provisioned synthetic aba_test database")
+	}
+	return nil
+}

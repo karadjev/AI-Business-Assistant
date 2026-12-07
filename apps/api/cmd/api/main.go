@@ -49,6 +49,11 @@ func execute() error {
 		log.Error("agent_configuration_invalid")
 		return err
 	}
+	if agentConfig.LocalBaseURL != "" {
+		if err = database.RequireSynthetic(ctx); err != nil {
+			return err
+		}
+	}
 	telegramConfig, err := config.LoadTelegram(os.Getenv, cfg.Environment)
 	if err != nil {
 		log.Error("telegram_configuration_invalid")
