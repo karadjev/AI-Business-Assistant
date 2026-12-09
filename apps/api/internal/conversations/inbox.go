@@ -77,6 +77,14 @@ func (s Service) InboxDetail(ctx context.Context, t catalog.Tenant, id string) (
 	   ORDER BY occurred_at DESC,decision DESC,source_message_id DESC LIMIT 20)x),'[]'::jsonb),
 	 'review_enabled',o.inbox_review_enabled,
      'version',c.version,'assignee_id',c.assignee_id,
+     'staff_task',CASE WHEN c.control_mode='human' AND c.status='open' THEN
+       (SELECT jsonb_build_object('id',h.id,'created_at',h.created_at,'status',
+         CASE WHEN EXISTS(SELECT 1 FROM platform.messages m WHERE
+           (m.organization_id,m.conversation_id)=(c.organization_id,c.id)
+           AND m.role='staff' AND m.created_at>=h.created_at) THEN 'answered' ELSE 'pending' END)
+        FROM platform.conversation_events h
+        WHERE (h.organization_id,h.conversation_id)=(c.organization_id,c.id) AND h.kind='handoff'
+        ORDER BY h.created_at DESC,h.id DESC LIMIT 1) END,
      'operators',CASE WHEN platform.has_membership(c.organization_id,true) THEN
        (SELECT coalesce(jsonb_agg(jsonb_build_object('id',m->>'id','name',m->>'display_name')),'[]'::jsonb)
          FROM jsonb_array_elements(platform.team_state(c.organization_id)->'members') m WHERE m->>'operator'='true') ELSE '[]'::jsonb END,

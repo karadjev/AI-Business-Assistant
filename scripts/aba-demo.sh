@@ -75,8 +75,8 @@ export WHATSAPP_LIVE_ENABLED=false WHATSAPP_EXTERNAL_REQUESTS_AUTHORIZED=false W
 export INSTAGRAM_ENABLED=false
 if [[ "$mode" == local-llm ]]; then
   printf '%s\n' "$$" > "$root/.local/aba009/avero.pid"
-  export LLM_PROVIDER=openai_compatible LLM_MODEL=qwen3-4b-q4-k-m
-  export LLM_LOCAL_BASE_URL=http://127.0.0.1:8080/v1
+  export LLM_PROVIDER=openai_compatible LLM_MODEL="${ABA_LOCAL_LLM_MODEL:-qwen3-4b-q4-k-m}"
+  export LLM_LOCAL_BASE_URL="${ABA_LOCAL_LLM_BASE_URL:-http://127.0.0.1:8080/v1}"
   export LLM_INPUT_TOKENS=6000 LLM_OUTPUT_TOKENS=88 LLM_TIMEOUT=20s REQUEST_TIMEOUT=25s ABA_LOCAL_LLM_TEST=true
 fi
 "$bin/migrate" up > "$run/migrate.log" 2>&1

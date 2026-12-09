@@ -138,6 +138,18 @@ func (p Compatible) Generate(ctx context.Context, r Request) (Response, error) {
 			body["tool_choice"] = map[string]any{"type": "function", "function": map[string]string{"name": name}}
 			body["temperature"] = 0
 		}
+		if p.loopback && specialTool != "" {
+			// Local decisions and review drafts use schema-constrained output.
+			delete(body, "tools")
+			delete(body, "tool_choice")
+			delete(body, "parallel_tool_calls")
+			body["response_format"] = map[string]any{
+				"type": "json_schema",
+				"json_schema": map[string]any{
+					"name": name, "strict": true, "schema": r.Tools[0].Function.Parameters,
+				},
+			}
+		}
 	}
 	raw, e := json.Marshal(body)
 	if e != nil {
@@ -194,8 +206,10 @@ func (p Compatible) Generate(ctx context.Context, r Request) (Response, error) {
 	}
 	var parsed struct {
 		Choices []struct {
-			Message struct {
-				Calls []Call `json:"tool_calls"`
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
+				Calls   []Call `json:"tool_calls"`
+				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
 		Usage *struct {
@@ -218,11 +232,18 @@ func (p Compatible) Generate(ctx context.Context, r Request) (Response, error) {
 			return Response{}, errors.New("provider usage outside limits")
 		}
 	}
+	if p.loopback && specialTool != "" {
+		choice := parsed.Choices[0]
+		if len(result.Calls) != 0 || choice.FinishReason != "stop" || len(choice.Message.Content) == 0 {
+			return Response{}, errors.New("local structured response missing or ambiguous")
+		}
+		var call Call
+		call.ID, call.Type, call.Function.Name = "local-decision", "function", specialTool
+		call.Function.Arguments = choice.Message.Content
+		result.Calls = []Call{call}
+	}
 	if specialTool == localDecisionTool {
 		// The orchestration layer validates against this request's dynamic FAQ choices.
-		if len(result.Calls) != 1 || result.Calls[0].Function.Name != specialTool {
-			return Response{}, errors.New("local model decision missing or ambiguous")
-		}
 		return result, nil
 	}
 	if specialTool == reportLanguage {

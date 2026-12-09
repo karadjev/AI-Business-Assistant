@@ -34,9 +34,15 @@ func TestLocalReviewCompatibleWireAndRedirect(t *testing.T) {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 		}
 		var payload struct {
-			Model    string
-			Tools    []Tool
-			Messages []Message
+			Model          string
+			Tools          []Tool
+			Messages       []Message
+			ResponseFormat struct {
+				Type       string `json:"type"`
+				JSONSchema struct {
+					Name string `json:"name"`
+				} `json:"json_schema"`
+			} `json:"response_format"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 			t.Error(err)
@@ -46,18 +52,16 @@ func TestLocalReviewCompatibleWireAndRedirect(t *testing.T) {
 			http.Redirect(w, r, "/outside", http.StatusTemporaryRedirect)
 			return
 		}
-		if len(payload.Tools) != 1 || payload.Tools[0].Function.Name != reportLanguage || len(payload.Messages) != 4 ||
+		if len(payload.Tools) != 0 || payload.ResponseFormat.Type != "json_schema" ||
+			payload.ResponseFormat.JSONSchema.Name != reportLanguage || len(payload.Messages) != 4 ||
 			payload.Messages[3].Content != "КӀант — когда открыт офис?" ||
 			!strings.Contains(payload.Messages[1].Content, "09:00") {
 			t.Errorf("unexpected synthetic review payload")
 		}
 		arguments, _ := json.Marshal(map[string]any{"meaning": "Часы работы", "intent": "knowledge_lookup",
 			"entities": []map[string]string{{"name": "office", "value": "тестовый"}}, "russian_reply": "Открыто с 09:00.", "action": "answer"})
-		var call Call
-		call.Type, call.ID = "function", "fixture"
-		call.Function.Name, call.Function.Arguments = reportLanguage, string(arguments)
 		_ = json.NewEncoder(w).Encode(map[string]any{
-			"choices": []any{map[string]any{"message": map[string]any{"tool_calls": []Call{call}}}},
+			"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"content": string(arguments)}}},
 			"usage":   map[string]int{"prompt_tokens": 40, "completion_tokens": 12},
 		})
 	}))
@@ -83,17 +87,61 @@ func TestLocalDecisionCannotSelectForeignFAQOrBusinessAction(t *testing.T) {
 	var call Call
 	call.ID, call.Type, call.Function.Name = "synthetic", "function", localDecisionTool
 	for _, input := range []string{
-		`{"decision":"faq_2"}`,
-		`{"decision":"create_order_request"}`,
-		`{"decision":"faq_1","organization_id":"other-tenant"}`,
+		`{"meaning":"synthetic","decision":2}`,
+		`{"meaning":"synthetic","decision":"create_order_request"}`,
+		`{"meaning":"synthetic","decision":1,"organization_id":"other-tenant"}`,
 	} {
 		call.Function.Arguments = input
-		if _, err := parseLocalDecision(call, []string{"clarify", "handoff", "faq_1"}); err == nil {
+		if _, err := parseLocalDecision(call, []int{1, 0, -1}); err == nil {
 			t.Fatalf("out-of-scope decision accepted: %s", input)
 		}
 	}
-	call.Function.Arguments = `{"decision":"faq_1"}`
-	if decision, err := parseLocalDecision(call, []string{"clarify", "handoff", "faq_1"}); err != nil || decision != "faq_1" {
-		t.Fatalf("approved FAQ key rejected: %q, %v", decision, err)
+	call.Function.Arguments = `{"meaning":"synthetic","decision":1}`
+	if decision, err := parseLocalDecision(call, []int{1, 0, -1}); err != nil || decision != 1 {
+		t.Fatalf("approved FAQ key rejected: %d, %v", decision, err)
+	}
+}
+
+func TestLocalFAQDecisionUsesConstrainedJSON(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var request struct {
+			Tools  json.RawMessage `json:"tools"`
+			Format struct {
+				Type   string `json:"type"`
+				Schema struct {
+					Strict bool `json:"strict"`
+				} `json:"json_schema"`
+			} `json:"response_format"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || len(request.Tools) != 0 ||
+			request.Format.Type != "json_schema" || !request.Format.Schema.Strict {
+			t.Errorf("unexpected local decision request: %+v, %v", request, err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		finish := "stop"
+		if r.URL.Path == "/truncated" {
+			finish = "length"
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{
+			{"finish_reason": finish, "message": map[string]string{"content": `{"meaning":"synthetic","decision":1}`}},
+		}})
+	}))
+	defer server.Close()
+
+	request := Request{InputTokens: 4096, OutputTokens: 88, Tools: []Tool{{
+		Type: "function", Function: Function{Name: localDecisionTool, Parameters: map[string]any{"type": "object"}},
+	}}}
+	provider := Compatible{Endpoint: server.URL, Model: "synthetic", Client: server.Client(), loopback: true}
+	result, err := provider.Generate(context.Background(), request)
+	if err != nil || len(result.Calls) != 1 {
+		t.Fatalf("local decision unavailable: %+v, %v", result, err)
+	}
+	if decision, err := parseLocalDecision(result.Calls[0], []int{1, 0, -1}); err != nil || decision != 1 {
+		t.Fatalf("unexpected decision %d: %v", decision, err)
+	}
+	provider.Endpoint += "/truncated"
+	if _, err := provider.Generate(context.Background(), request); err == nil {
+		t.Fatal("truncated decision accepted")
 	}
 }

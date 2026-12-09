@@ -283,7 +283,8 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	if status != "open" || !expiry.After(time.Now()) {
 		return nil, tenancy.Failure(409, "CONVERSATION_CLOSED", "Диалог закрыт или срок хранения истёк")
 	}
-	if lease != nil && lease.After(time.Now()) && mode == "agent" {
+	explicitHandoff := mode == "agent" && in.Role == "customer" && agent.ExplicitStaffRequest(in.Text)
+	if lease != nil && lease.After(time.Now()) && mode == "agent" && !explicitHandoff {
 		return nil, tenancy.Failure(409, "CONVERSATION_BUSY", "Предыдущее сообщение ещё обрабатывается")
 	}
 	if count >= 100 {
@@ -299,10 +300,28 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	if e = message(ctx, tx, t, id, in.Role, in.Text, in.IdempotencyKey, fingerprint, channelData); e != nil {
 		return nil, e
 	}
+	if explicitHandoff {
+		mode = "human"
+		if e = event(ctx, tx, t, id, "handoff"); e != nil {
+			return nil, e
+		}
+		notice := "Диалог передан сотруднику. Автоматические ответы остановлены."
+		if s.Provider.Mode() == "mock" {
+			notice = "[MOCK — тестовый сценарий] " + notice
+		}
+		if e = message(ctx, tx, t, id, "assistant", notice, auth.UUID(), nil,
+			map[string]any{"mode": s.Provider.Mode(), "handoff_notice": true}); e != nil {
+			return nil, e
+		}
+	}
 	runID := auth.UUID()
 	bookingPreference := t.ChannelCapability != "" && (in.Text == "booking_updates:on" || in.Text == "booking_updates:off")
 	routedInbound := len(s.RoutingWorkerHash) == 32 && t.ChannelCapability != "" && in.RouteInbound &&
 		in.Role == "customer" && !bookingPreference
+	// Telegram uses the legacy empty channel type; WhatsApp uses an explicit value.
+	if s.Config.LocalBaseURL != "" && (t.ChannelType == "" || t.ChannelType == "whatsapp") {
+		routedInbound = false
+	}
 	if mode == "agent" && in.Role == "customer" && !bookingPreference {
 		var entitled bool
 		if e = tx.QueryRow(ctx, "SELECT platform.agent_customer_reply_allowed($1,$2)", t.OrganizationID, id).Scan(&entitled); e != nil {
@@ -528,6 +547,10 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		actualMode = "human"
 		kind = "provider_error"
 		reply = "Агент не смог безопасно завершить ответ. Диалог передан сотруднику; автоматические ответы остановлены."
+		if runError == nil {
+			kind = "handoff"
+			reply = "Диалог передан сотруднику. Автоматические ответы остановлены."
+		}
 	}
 	if runError == nil && !outcome.Handoff && runner.KnowledgeQuery != "" {
 		approved, err := knowledge.Lookup(finishCtx, tx, t.OrganizationID, id, runner.KnowledgeQuery)
@@ -537,6 +560,9 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		if approved.Auto && !approved.Review && approved.Answer != nil {
 			reply = *approved.Answer
 			outcome.Cards = nil
+		} else if s.Config.LocalBaseURL != "" {
+			// Approval can change while the model is choosing a candidate.
+			outcome.Clarify = true
 		}
 	}
 	if outcome.Clarify && runError == nil && !outcome.Handoff {

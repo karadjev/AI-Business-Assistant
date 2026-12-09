@@ -15,6 +15,7 @@ export type InboxDetails = {
   operators:{id:string;name:string}[];
   intent:string|null;
   processing_state:string|null;
+  staff_task?:{id:string;status:"pending"|"answered"}|null;
   requests:{id:string;status:string}[];
   consents:{channel:string;source:string;source_message_id:string;occurred_at:string;decision:"granted"|"revoked"}[];
   delivery:{id:string;status:string;attempts:number;created_at:string}[];
@@ -68,6 +69,7 @@ export function InboxReview({org,conversation,owner,enabled,details}:{
     {enabled?<p>Ответы управляющего в тестовом Inbox проходят согласование владельца.</p>:<p>Согласование ответов управляющего выключено.</p>}
     {owner&&!enabled&&<button type="button" disabled={busy} onClick={()=>void submit("inbox",{})}>Включить согласование в тестовом контуре</button>}
     {details&&<><p><strong>Карточка клиента</strong> · {channelLabels[details.customer.channel]??details.customer.channel} · {details.customer.id.slice(0,8)}</p>
+      {details.staff_task&&<p><strong>{details.staff_task.status==="pending"?"Ожидает ответа сотрудника":"Сотрудник ответил"}</strong> · Задача №{details.staff_task.id.slice(0,8)}</p>}
       {details.requests.length>0&&<ul aria-label="Заявки клиента">{details.requests.map(item=><li key={item.id}>
         <Link href={`/dashboard/orders/${item.id}?org=${org}`}>Заявка №{item.id.slice(0,8)}</Link> · {statuses[item.status]??item.status}
       </li>)}</ul>}
