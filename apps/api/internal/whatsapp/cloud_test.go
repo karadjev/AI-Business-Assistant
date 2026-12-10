@@ -15,6 +15,23 @@ import (
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/channel"
 )
 
+func TestWorkerTransportCloudSelectionWithoutQueueClaims(t *testing.T) {
+	if _, ok := WorkerTransport("mock", nil).(Mock); !ok {
+		t.Fatal("mock transport was not selected")
+	}
+	transport, ok := WorkerTransport("live", []string{"v99.0"}).(*CloudTransport)
+	if !ok || transport.localOnly || transport.enabled() {
+		t.Fatal("official Cloud client must be wired with sending disabled")
+	}
+	// No pool is present, so reaching a queue would fail the test.
+	service := Service{Key: make([]byte, 32), Transport: transport}
+	for _, step := range []func(context.Context) (bool, error){service.ProcessOne, service.SendOne} {
+		if claimed, err := step(context.Background()); claimed || err != nil {
+			t.Fatal("inactive Cloud worker attempted a queue operation")
+		}
+	}
+}
+
 type localGraph struct {
 	base *url.URL
 	rt   http.RoundTripper

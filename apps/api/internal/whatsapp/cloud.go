@@ -64,6 +64,15 @@ func NewCloudTransport(o CloudOptions) *CloudTransport {
 	return t
 }
 
+// WorkerTransport selects the official client for configuration rehearsals.
+// External authorization, financial admission and live provisioning remain separate.
+func WorkerTransport(mode string, versions []string) Transport {
+	if mode == "live" {
+		return NewCloudTransport(CloudOptions{Kill: true, SupportedVersions: versions})
+	}
+	return Mock{}
+}
+
 // Only package tests inject a local HTTP emulator; endpoints never come from users.
 func newCloudTransport(o CloudOptions, rt http.RoundTripper) *CloudTransport {
 	if o.Timeout <= 0 || o.Timeout > 30*time.Second {
@@ -98,6 +107,10 @@ func (t *CloudTransport) SendTemplate(ctx context.Context, c Config, m channel.M
 	return t.send(ctx, c, m, &v)
 }
 
+func (t *CloudTransport) enabled() bool {
+	return t != nil && t.client != nil && t.options.Enabled && t.options.ExternalAuthorized && !t.options.Kill
+}
+
 var templateName = regexp.MustCompile(`^[a-z0-9_]{1,512}$`)
 var templateLanguage = regexp.MustCompile(`^[a-z]{2,3}(_[A-Z]{2})?$`)
 
@@ -105,7 +118,7 @@ func (t *CloudTransport) send(ctx context.Context, c Config, m channel.Message, 
 	fail := func(code string) (channel.SendResult, error) {
 		return channel.SendResult{State: channel.Failed}, &CloudError{Code: code}
 	}
-	if t == nil || t.client == nil || !t.options.Enabled || !t.options.ExternalAuthorized || t.options.Kill {
+	if !t.enabled() {
 		return fail("DISABLED")
 	}
 	if t.options.Admission == nil || t.options.OrganizationBudget < 0 || t.options.PlatformBudget < 0 || ((t.options.OrganizationBudget == 0 || t.options.PlatformBudget == 0) && !t.options.AllowVerifiedFree) {

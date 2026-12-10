@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Root-only, offline release rehearsal. No active stack mutations."""
 import fcntl
+import grp
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -147,7 +149,41 @@ def stats(base):
     return invoke(["docker", "stats", "--no-stream", "--format", "{{.Name}} {{.CPUPerc}} {{.MemUsage}}", *ids]).strip()
 
 
-def model_check(config, active, expected, unit_state, evidence):
+def synthetic_postgres(image, working):
+    socket_dir = working / "db"
+    socket_dir.mkdir()
+    socket_dir.chmod(0o777)  # The root-owned parent limits access to the probe group.
+    name = "aba-synthetic-pg-" + uuid.uuid4().hex[:12]
+    invoke(["docker", "run", "-d", "--name", name, "--pull=never", "--network", "none",
+            "--memory", "512m", "--cpus", "0.5", "--security-opt", "no-new-privileges:true",
+            "--tmpfs", "/var/lib/postgresql:rw,size=256m",
+            "--mount", f"type=bind,source={socket_dir},target=/aba-db",
+            "-e", "POSTGRES_HOST_AUTH_METHOD=trust", "-e", "POSTGRES_DB=aba_test",
+            "-e", "PGHOST=/aba-db", image, "postgres", "-c", "listen_addresses=",
+            "-c", "unix_socket_directories=/aba-db"])
+    return name, socket_dir
+
+
+def prepare_synthetic_postgres(name, socket_dir):
+    for _ in range(40):
+        readiness = subprocess.run(["docker", "exec", name, "pg_isready", "-h", "/aba-db", "-d", "aba_test"],
+                                   capture_output=True, timeout=5)
+        if readiness.returncode == 0 and (socket_dir / ".s.PGSQL.5432").exists():
+            # The entrypoint starts a temporary server while initializing.
+            if invoke(["docker", "exec", name, "cat", "/proc/1/comm"]).strip() == "postgres":
+                break
+        time.sleep(1)
+    else:
+        raise ValueError("synthetic PostgreSQL failed readiness")
+    init = protected("/opt/aba-release-qa/init.sh")
+    invoke(["docker", "exec", "-i", "-e", "APP_DB_PASSWORD=synthetic_probe_app",
+            "-e", "MIGRATOR_DB_PASSWORD=synthetic_probe_migrator", "-e", "POSTGRES_USER=postgres",
+            name, "sh"], data=init.read_text())
+    dsn = f"postgresql://aba_migrator@postgres/aba_test?host={socket_dir}&sslmode=disable"
+    invoke(["/usr/bin/env", "MIGRATION_DATABASE_URL=" + dsn, "/opt/aba-release-qa/bin/migrate", "up"], timeout=120)
+
+
+def model_check(config, active, expected, postgres_image, unit_state, evidence):
     free = int(next(line.split()[1] for line in Path("/proc/meminfo").read_text().splitlines()
                     if line.startswith("MemAvailable:")))
     require(free >= 6 * 1024**2, "insufficient available RAM for the isolated model probe")
@@ -182,6 +218,13 @@ def model_check(config, active, expected, unit_state, evidence):
     require(re.fullmatch(r"[a-z_][a-z0-9_-]*", config["synthetic_user"]), "invalid synthetic service user")
     require(invoke(["id", "-u", config["synthetic_user"]]).strip() != "0", "synthetic job must be unprivileged")
     probe_unit = "aba-local-llm-probe-" + uuid.uuid4().hex[:12] + ".service"
+    scratch = Path(tempfile.mkdtemp(prefix="aba-llm-probe-", dir="/run"))
+    unit_state["scratch"] = scratch
+    os.chown(scratch, 0, grp.getgrnam("aba-llm").gr_gid)
+    scratch.chmod(0o750)
+    pg, socket_dir = synthetic_postgres(postgres_image, scratch)
+    unit_state["postgres"] = pg
+    prepare_synthetic_postgres(pg, socket_dir)
     probe_args = ["systemd-run", "--unit=" + probe_unit, "--wait", "--pipe", "--collect", "-p", "PrivateNetwork=yes",
                   "-p", "ProtectSystem=strict", "-p", "ProtectHome=yes", "-p", "PrivateTmp=yes",
                   "-p", "NoNewPrivileges=yes", "-p", "RuntimeMaxSec=180",
@@ -189,6 +232,7 @@ def model_check(config, active, expected, unit_state, evidence):
                   "-p", "MemoryMax=1536M", "-p", "CPUQuota=100%", "-p", "User=" + config["synthetic_user"],
                   "-p", "LoadCredential=inference-key:/opt/avero-llm-qwen3-1.7b/api.key",
                   "-p", "SupplementaryGroups=aba-llm", f"--setenv=LLM_LOCAL_SOCKET={SOCKET}",
+                  f"--setenv=ABA_SYNTHETIC_PG_SOCKET={socket_dir}",
                   str(probe)]
     with (evidence / "synthetic.log").open("x") as log:
         proc = subprocess.Popen(probe_args, stdout=log, stderr=subprocess.STDOUT)
@@ -233,9 +277,8 @@ def run(config_path):
     protected(config["synthetic_smoke"])
     protected(config["unit"])
     bundle = Path("/opt/aba-release-qa")
-    for relative in ("bin/api", "bin/worker", "bin/migrate", "bin/browserfixture", "bin/initdb",
-                     "bin/node", "init.sh", "paydadosh.tsv", "artifacts.cjs",
-                     "web/.next/standalone/server.js", "web/tests/language-reliability.spec.ts"):
+    for relative in ("bin/api", "bin/worker", "bin/migrate", "bin/browserfixture",
+                     "init.sh", "paydadosh.tsv", "play2go-api-probe.py"):
         protected(bundle / relative)
     invoke([sys.executable, str(protected(ACTIVE_GUARD)), "check"])
     active, manifest = validate(active_release, active_env, active_project, override, active_cfg["volume"])
@@ -292,15 +335,23 @@ def run(config_path):
         print("Rollback data restore PASS")
         invoke(rollback + ["down", "-v"], timeout=90)
         temporary.remove(rollback)
-        model_check(config, active, manifest["images"], unit_state, evidence)
+        model_check(config, active, manifest["images"], selected["images"]["postgres"], unit_state, evidence)
     finally:
         cleanup_failed = False
-        for command in ((["systemctl", "stop", UNIT],) if unit_state["installed"] else ()) + tuple(
-                base + ["down", "-v"] for base in reversed(temporary)):
+        cleanup = []
+        if unit_state["installed"]:
+            cleanup.append(["systemctl", "stop", UNIT])
+        if "postgres" in unit_state:
+            cleanup.append(["docker", "stop", "-t", "10", unit_state["postgres"]])
+            cleanup.append(["docker", "rm", "-f", unit_state["postgres"]])
+        cleanup.extend(base + ["down", "-v"] for base in reversed(temporary))
+        for command in cleanup:
             try:
                 invoke(command, timeout=90)
             except (ValueError, OSError, subprocess.SubprocessError):
                 cleanup_failed = True
+        if "scratch" in unit_state and not cleanup_failed:
+            shutil.rmtree(unit_state["scratch"])
         if unit_state["installed"]:
             UNIT_PATH.unlink(missing_ok=True)
             invoke(["systemctl", "daemon-reload"])

@@ -83,7 +83,7 @@ func execute() error {
 		log.Error("whatsapp_configuration_invalid")
 		return err
 	}
-	wa := whatsapp.Service{Pool: database.Pool, Key: waConfig.Key, Chat: tg.Chat, Transport: whatsapp.Mock{}}
+	wa := whatsapp.Service{Pool: database.Pool, Key: waConfig.Key, Chat: tg.Chat, Transport: whatsapp.WorkerTransport(waConfig.Mode, waConfig.Versions)}
 
 	igConfig, err := config.LoadInstagram(os.Getenv, cfg.Environment)
 	if err != nil {

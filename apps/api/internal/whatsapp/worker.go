@@ -16,6 +16,9 @@ var _ channel.Queue = Service{}
 var _ channel.Adapter = Adapter{}
 
 func (s Service) ProcessOne(ctx context.Context) (bool, error) {
+	if cloud, ok := s.Transport.(*CloudTransport); ok && !cloud.enabled() {
+		return false, nil
+	}
 	if len(s.Key) != 32 {
 		return false, nil
 	}
@@ -114,6 +117,9 @@ func (s Service) record(ctx context.Context, t catalog.Tenant, m channel.Message
 }
 func (s Service) SendOne(ctx context.Context) (bool, error) {
 	if len(s.Key) != 32 {
+		return false, nil
+	}
+	if cloud, ok := s.Transport.(*CloudTransport); ok && !cloud.enabled() {
 		return false, nil
 	}
 	if e := s.RecoverFinancial(ctx); e != nil {

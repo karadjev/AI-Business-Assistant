@@ -4,7 +4,7 @@
 - [ ] Свежий backup с проверенными SHA-256 и оглавлением. На отдельном томе пройдены восстановление, миграции, API, worker, очереди, FORCE RLS и проверка двух tenant-контекстов. Повторное восстановление исходного снимка подтверждает путь отката данных. Перед cutover утверждён порядок сверки записей после снимка.
 - [ ] Синтетический тест Play2Go прошёл через изолированные API и worker, общий Unix-сокет с авторизацией и Qwen3 1.7B. Подтверждены лимиты, отсутствие OOM и swap, а также доступность рабочих контейнеров. Отдельно согласован и проверен допуск к рабочим организациям, поскольку текущий адаптер требует `aba_test`.
 - [ ] Носитель заполнил и подтвердил корпус. По варианту с PaydaDosh достигнуто минимум 90% по каждой группе однозначных обращений. Все неоднозначные случаи получили безопасное уточнение или передачу. Приёмка учитывает ошибки и фактические ответы.
-- [ ] Для каждого включаемого канала подтверждены связь с правильным tenant, webhook, получение и доставка на разрешённый тестовый аккаунт, лимиты и kill switch. В рабочем коде WhatsApp пока использует `Mock{}`. Официальная отправка через worker требует отдельной проверки перед включением канала.
+- [ ] Для каждого включаемого канала подтверждены связь с правильным tenant, webhook, получение и доставка на разрешённый тестовый аккаунт, лимиты и kill switch. Worker выбирает официальный Cloud transport через `WHATSAPP_TRANSPORT=live` в контуре разработки. Для выбора обязательны ключ шифрования и `WHATSAPP_GRAPH_VERSIONS`. В этом режиме исходящие вызовы заблокированы существующим kill switch. Рабочий запуск требует отдельного допуска live provisioning, финансовой политики и DB-очереди.
 - [ ] Владелец дал GO на конкретный манифест и состав пилота. Условия подписок и доступ к данным проверены для подключаемых организаций.
 
 ## Каналы
@@ -25,33 +25,25 @@ python3 scripts/aba-language-acceptance.py .local/aba-language-acceptance/accept
 
 ## Прогон через root VNC
 
-Используйте копию `scripts/deployment` из проверенного пакета в `/opt/aba-rehearsal`. Владелец заполняет защищённый файл `/root/aba-rehearsal.json` с режимом 0600. Значения active берутся из действующей серверной записи. SHA-256 обоих манифестов берутся из проверенных записей выпуска. Для кандидата подготовьте отдельный Compose env с локальными закреплёнными образами, отдельным комплектом staging-секретов и свободной внутренней подсетью.
+Комплект ABA-010 размещается в закрытом каталоге `/home/aba-admin/aba-release-010`. В нём находятся статические Linux amd64 бинарники Go, скрипты, PaydaDosh и контрольные суммы. Подготовка на сервере использует уже кешированные PostgreSQL и вспомогательные образы активного релиза. Для синтетической проверки API и worker достаточно Python 3 и Docker, браузер и Node.js не требуются. Модель и llama.cpp берутся из действующего офлайн-комплекта.
+
+Владелец сверяет SHA-256 архива с отчётом и распаковывает его в новый root-owned каталог `/opt/aba-release-qa`. В `/root/aba-active.json` с режимом 0600 внесите значения из действующей серверной записи.
 
 ```json
 {
-  "active": {
-    "release": "/srv/aba/path-to-active-release",
-    "manifest_sha256": "<active-manifest-sha256>",
-    "env": "/srv/aba/path-to-active-env",
-    "project": "aba-private-staging",
-    "override": "/srv/aba/path-to-active-volume.yml",
-    "volume": "<actual-active-volume>"
-  },
-  "candidate_release": "/srv/aba/path-to-verified-candidate",
-  "candidate_manifest_sha256": "<candidate-manifest-sha256>",
-  "candidate_env": "/srv/aba/path-to-isolated-candidate-env",
-  "unit": "/opt/aba-rehearsal/aba-local-llm.service",
-  "synthetic_smoke": "/opt/aba-rehearsal/play2go-llm-probe.sh",
-  "synthetic_user": "aba-llm"
+  "release": "/srv/aba/path-to-active-release",
+  "manifest_sha256": "<active-manifest-sha256>",
+  "env": "/srv/aba/path-to-active-env",
+  "project": "aba-private-staging",
+  "override": "/srv/aba/path-to-active-volume.yml",
+  "volume": "<actual-active-volume>"
 }
 ```
-
-Используйте пример `infrastructure/deployment/aba-local-llm.service.example` под именем из конфига и подготовьте пользователя, группу и проверенный `/etc/aba-local-llm/runtime.path` по ABA-008. Синтетический probe использует готовые Linux-артефакты из `/opt/aba-release-qa`. В `bin` нужны API, worker, migrate, browserfixture, PostgreSQL и Node. Нужны также `init.sh` из `infrastructure/postgres`, проверенный `paydadosh.tsv`, `artifacts.cjs`, каталог исходников `web-source`, каталог уже собранного `web` с тестом `language-reliability.spec.ts` и локальный Chromium в `browsers`. Служба использует существующие модель и бинарник. Проверенный комплект для Linux готовится отдельно от рабочего Compose.
 
 Команда в root VNC:
 
 ```sh
-python3 /opt/aba-rehearsal/play2go-release-rehearsal.py
+python3 /opt/aba-release-qa/scripts/deployment/play2go-prepare-rehearsal.py
 ```
 
-Снимок и приватные результаты остаются в `/var/backups/aba-release-rehearsal-*`. Скрипт очищает только созданные им временные проекты и службу. Рабочая БД используется для снимка и проверок чтения. Тест модели использует отдельную синтетическую `aba_test`. На ошибке сохраните каталог результатов. При отсутствии ресурсов или проверенного комплекта запуск прервётся.
+Подготовка сверит манифест и активную запись, соберёт только локальный образ API из проверенных бинарников и создаст отдельный Compose env с новыми секретами. Кандидат для прогона использует активный web-образ как неизменяемую зависимость. Проверка нового frontend в этот комплект не входит. Для проверок модели временная PostgreSQL использует сокет внутри закрытого каталога и синтетическую `aba_test`. На ошибке скрипт сохраняет приватный снимок и журнал в `/var/backups/aba-release-rehearsal-*`. Полный root-прогон и проверка режима деплоя рабочего контура остаются условиями выпуска.
