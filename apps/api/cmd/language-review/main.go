@@ -26,6 +26,7 @@ type sample struct {
 	Entities                                           map[string]string
 	AcceptableReply                                    string `json:"acceptable_reply"`
 	ExpectedAction                                     string `json:"expected_action"`
+	ExpectedFAQ                                        string `json:"expected_faq"`
 	History                                            []struct{ Role, Text string }
 }
 

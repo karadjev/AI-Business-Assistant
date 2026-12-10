@@ -9,6 +9,7 @@ test("real local FAQ inference through Playground and both mock transports", asy
   test.setTimeout(180000);
   const fixture = JSON.parse(execFileSync(process.env.ABA_BROWSER_FIXTURE_BIN!, ["demo",randomUUID()],{encoding:"utf8"}));
   const root = `/api/v1/organizations/${fixture.org}`;
+  const foreign = JSON.parse(execFileSync(process.env.ABA_BROWSER_FIXTURE_BIN!, ["demo",randomUUID()],{encoding:"utf8"}));
   const question = "Когда работает тестовый офис?";
   const sharedQuery = "По каким дням вы принимаете посетителей?";
   const answer = "SYNTHETIC: тестовый офис открыт по будням с 09:00 до 17:00.";
@@ -18,6 +19,8 @@ test("real local FAQ inference through Playground and both mock transports", asy
   await page.getByRole("button",{name:"Войти",exact:true}).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   const csrf = (await page.context().cookies()).find(c=>c.name==="aba_csrf")!.value;
+  const crossTenant = await page.request.get(`/api/v1/organizations/${foreign.org}/knowledge`);
+  expect([403,404]).toContain(crossTenant.status());
   const post = async (path:string, data:unknown) => {
     const response = await page.request.post(root+path,{data,timeout:35000,
       headers:{"X-CSRF-Token":csrf,Origin:process.env.SMOKE_WEB_URL!}});

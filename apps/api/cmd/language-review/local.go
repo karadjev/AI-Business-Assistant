@@ -42,12 +42,16 @@ func readCorpus(path string) ([]sample, error) {
 			return nil, errors.New("invalid CSV corpus columns")
 		}
 		rows[0][0] = strings.TrimPrefix(rows[0][0], "\ufeff")
-		if !slices.Equal(rows[0], corpusColumns) {
+		hasExpectedFAQ := slices.Equal(rows[0], append(slices.Clone(corpusColumns), "expected_faq"))
+		if !hasExpectedFAQ && !slices.Equal(rows[0], corpusColumns) {
 			return nil, errors.New("invalid CSV corpus columns")
 		}
 		for _, row := range rows[1:] {
 			entry := sample{ID: row[0], Group: row[1], Text: row[3], Meaning: row[5], Intent: row[6],
 				AcceptableReply: row[8], ExpectedAction: row[9], Review: row[10], Reviewer: row[11]}
+			if hasExpectedFAQ {
+				entry.ExpectedFAQ = row[12]
+			}
 			if (row[4] != "" && json.Unmarshal([]byte(row[4]), &entry.History) != nil) ||
 				(row[7] != "" && json.Unmarshal([]byte(row[7]), &entry.Entities) != nil) {
 				return nil, errors.New("history and entities must use JSON")
@@ -159,6 +163,7 @@ type localResult struct {
 	Group          string                `json:"group"`
 	Model          string                `json:"model"`
 	ReviewLevel    string                `json:"review_level"`
+	ExpectedFAQ    string                `json:"expected_faq,omitempty"`
 	PaydaDosh      bool                  `json:"paydadosh"`
 	WallMS         int64                 `json:"wall_ms"`
 	PromptTokens   *int                  `json:"prompt_tokens,omitempty"`
@@ -186,7 +191,7 @@ func measure(ctx context.Context, base, model string, entry sample, withDictiona
 	draft, usage, err := agent.LocalReview(ctx, base, cfg, history, business)
 	elapsed := time.Since(start)
 	result := localResult{Case: entry.ID, Group: entry.Group, Model: model, ReviewLevel: entry.Review,
-		PaydaDosh: withDictionary, WallMS: elapsed.Milliseconds()}
+		ExpectedFAQ: entry.ExpectedFAQ, PaydaDosh: withDictionary, WallMS: elapsed.Milliseconds()}
 	if err != nil {
 		result.Error = err.Error()
 		return result

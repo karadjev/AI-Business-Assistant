@@ -70,6 +70,15 @@ def verify_go_versions(artifacts):
             'inspector_image': inspector, 'inspection': 'static metadata only; not independent producer attestation',
             'binary_sha256': {part: hashlib.sha256((artifacts / part).read_bytes()).hexdigest() for part in GO_PARTS}}
 
+def database_schema():
+    source = (REPO / 'apps/api/internal/platform/db/db.go').read_text()
+    runtime = re.search(r'^const SchemaVersion = ([0-9]+)$', source, re.MULTILINE)
+    versions = [int(path.name.split('_', 1)[0])
+                for path in (REPO / 'apps/api/migrations').glob('[0-9]*_*.sql')]
+    if not runtime or not versions or int(runtime[1]) != max(versions):
+        raise ValueError('runtime schema and packaged migrations disagree')
+    return max(versions)
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--release', required=True)
@@ -80,6 +89,7 @@ def main():
     a = p.parse_args()
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,47}', a.release) or not re.fullmatch(r'aba-[a-z0-9-]+', a.web_volume):
         p.error('invalid release or dedicated ABA build volume')
+    schema = database_schema()
     # Preflight refuses missing caches; no install, package registry or image pull.
     node = image(NODE)
     support = {k: image(v) for k, v in BASES.items()}
@@ -146,7 +156,7 @@ fs.cpSync('/input','/output/web',{recursive:true,filter:f=>{
                 hashes[str(file.relative_to(a.output))] = hashlib.sha256(file.read_bytes()).hexdigest()
     proof = json.loads((context / 'web' / 'web' / '.next' / 'aba-build-proof.json').read_text())
     manifest = {'schema': 1, 'release': a.release, 'platform': 'linux/amd64', 'images': images,
-                'web_proof': proof, 'files': hashes, 'database_schema': 38,
+                'web_proof': proof, 'files': hashes, 'database_schema': schema,
                 'runtime_security_admission_version': 2,
                 'status': 'PACKAGE_ONLY_NOT_DEPLOYMENT_GO', 'security': 'CONDITIONAL', 'e01': 'OPEN'}
     (a.output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')

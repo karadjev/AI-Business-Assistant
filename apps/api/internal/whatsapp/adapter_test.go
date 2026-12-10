@@ -3,7 +3,6 @@ package whatsapp
 import (
 	"context"
 	"encoding/json"
-	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/channel"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/channel"
 )
 
 func fixture() Config {
@@ -176,20 +177,18 @@ func TestCipherIsolation(t *testing.T) {
 }
 
 func TestTimeoutAndCancelledContextAreUnknown(t *testing.T) {
-	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		select {
-		case <-r.Context().Done():
-		case <-time.After(200 * time.Millisecond):
+	for _, cause := range []error{context.DeadlineExceeded, context.Canceled} {
+		result, err := (HTTPMock{Transport: failedRoundTrip{cause}}).Send(
+			context.Background(), fixture(), channel.Message{Text: "Synthetic", ExternalChatID: "700"})
+		if err == nil || result.State != channel.Unknown {
+			t.Fatalf("%v treated as safe retry: %v, %v", cause, result, err)
 		}
-	}))
-	defer s.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
-	defer cancel()
-	result, e := (HTTPMock{Transport: rewrite{base: s.URL, t: s.Client().Transport}}).Send(ctx, fixture(), channel.Message{Text: "Synthetic", ExternalChatID: "700"})
-	if e == nil || result.State != channel.Unknown {
-		t.Fatal("timeout treated as safe retry", result, e)
 	}
 }
+
+type failedRoundTrip struct{ err error }
+
+func (t failedRoundTrip) RoundTrip(*http.Request) (*http.Response, error) { return nil, t.err }
 func TestNoCredentialJSONAndNoLiveOrDisabledSend(t *testing.T) {
 	c := fixture()
 	raw, e := json.Marshal(c)
