@@ -1,6 +1,11 @@
 package config
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
 
 func TestProductionRejectsMockProviders(t *testing.T) {
 	values := map[string]string{"APP_ENV": "production", "LLM_PROVIDER": "mock", "TELEGRAM_TRANSPORT": "mock"}
@@ -48,6 +53,34 @@ func TestLoopbackLLMAdmission(t *testing.T) {
 		"APP_ENV": "staging", "LLM_LOCAL_BASE_URL": "http://192.168.0.2:8080/v1",
 		"LLM_EXTERNAL_REQUESTS_AUTHORIZED": "true", "LLM_ENABLE_LIVE": "true",
 		"LLM_PLATFORM_BUDGET_MICRORUB": "1", "LLM_TIMEOUT": "30s",
+	} {
+		before := values[key]
+		values[key] = bad
+		if _, err := load(); err == nil {
+			t.Errorf("unsafe combination accepted: %s", key)
+		}
+		values[key] = before
+	}
+}
+
+func TestAuthenticatedLocalLLMStaysTestOnly(t *testing.T) {
+	dir := t.TempDir()
+	keyFile := filepath.Join(dir, "key")
+	if err := os.WriteFile(keyFile, []byte(strings.Repeat("a", 64)+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	values := map[string]string{
+		"APP_ENV": "test", "LLM_PROVIDER": "openai_compatible", "LLM_MODEL": "qwen-local",
+		"LLM_LOCAL_BASE_URL": "http://127.0.0.1:18081/v1", "LLM_LOCAL_SOCKET": filepath.Join(dir, "model.sock"),
+		"LLM_LOCAL_KEY_FILE": keyFile,
+	}
+	load := func() (Agent, error) { return LoadAgent(func(key string) string { return values[key] }) }
+	if got, err := load(); err != nil || len(got.LocalKey) != 64 || got.Key != "" {
+		t.Fatal("isolated authenticated configuration rejected")
+	}
+	for key, bad := range map[string]string{
+		"APP_ENV": "production", "LLM_LOCAL_BASE_URL": "http://localhost:18081/v1",
+		"LLM_LOCAL_SOCKET": "/tmp/model.sock", "LLM_LOCAL_KEY_FILE": "",
 	} {
 		before := values[key]
 		values[key] = bad

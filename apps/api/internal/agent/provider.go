@@ -5,13 +5,18 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	"io"
+	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
+
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 )
 
 type Call struct {
@@ -103,6 +108,7 @@ type Compatible struct {
 	RequireBudget        bool
 	Retries              int
 	loopback             bool
+	localAdmission       string
 }
 
 func (Compatible) Mode() string { return "live" }
@@ -115,6 +121,14 @@ func NewProvider(c config.Agent) Provider {
 		if err != nil {
 			return Denied{}
 		}
+		if c.LocalSocket != "" {
+			dialer := &net.Dialer{Timeout: 2 * time.Second}
+			provider.Client.Transport = &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+				return dialer.DialContext(ctx, "unix", c.LocalSocket)
+			}}
+			provider.Key = c.LocalKey
+			provider.localAdmission = filepath.Join(filepath.Dir(c.LocalSocket), "inference.lock")
+		}
 		return provider
 	}
 	if !c.LiveEnabled || !c.Live.Ready() || c.Key == "" || c.Model == "" {
@@ -123,6 +137,16 @@ func NewProvider(c config.Agent) Provider {
 	return Compatible{Key: c.Key, Model: c.Model, Endpoint: c.Live.BaseURL + "/chat/completions", Client: SafeClient(c.Timeout), RequireBudget: true, Retries: c.Live.Retries}
 }
 func (p Compatible) Generate(ctx context.Context, r Request) (Response, error) {
+	if p.localAdmission != "" {
+		lock, err := os.Open(p.localAdmission)
+		if err != nil {
+			return Response{}, errors.New("local inference admission unavailable")
+		}
+		defer lock.Close()
+		if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+			return Response{}, errors.New("local inference busy or unavailable")
+		}
+	}
 	if p.RequireBudget && ctx.Value(budgetPermitKey{}) != true {
 		return Response{}, errors.New("live request requires reserved budget")
 	}

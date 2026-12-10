@@ -1,10 +1,13 @@
 package config
 
 import (
+	"encoding/hex"
 	"errors"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/ingush"
@@ -14,6 +17,7 @@ type Agent struct {
 	Live                                                            Live
 	Lexicon                                                         *ingush.Lexicon
 	Provider, Model, Key, LocalBaseURL                              string
+	LocalSocket, LocalKey                                           string
 	LiveEnabled                                                     bool
 	Timeout, StockFreshness                                         time.Duration
 	MaxCalls, InputTokens, OutputTokens, DailyRequests, DailyTokens int
@@ -37,6 +41,27 @@ func LoadAgent(get func(string) string) (Agent, error) {
 	}
 	c.LiveEnabled = enabled
 	c.LocalBaseURL = get("LLM_LOCAL_BASE_URL")
+	c.LocalSocket = get("LLM_LOCAL_SOCKET")
+	keyFile := get("LLM_LOCAL_KEY_FILE")
+	if c.LocalSocket != "" || keyFile != "" {
+		if get("APP_ENV") != "test" || c.LocalBaseURL != "http://127.0.0.1:18081/v1" ||
+			!filepath.IsAbs(c.LocalSocket) || filepath.Clean(c.LocalSocket) != c.LocalSocket ||
+			filepath.Base(c.LocalSocket) != "model.sock" || keyFile == "" {
+			return c, errors.New("authenticated local LLM requires a dedicated Unix socket and key file")
+		}
+		dir, err := os.Lstat(filepath.Dir(c.LocalSocket))
+		if err != nil || !dir.IsDir() || dir.Mode().Perm()&0022 != 0 {
+			return c, errors.New("local LLM socket directory is unavailable or writable by other users")
+		}
+		key, err := os.ReadFile(keyFile)
+		if err != nil {
+			return c, errors.New("local LLM key unavailable")
+		}
+		c.LocalKey = strings.TrimSpace(string(key))
+		if decoded, err := hex.DecodeString(c.LocalKey); err != nil || len(decoded) != 32 {
+			return c, errors.New("local LLM key must contain 32 hexadecimal bytes")
+		}
+	}
 	if c.LocalBaseURL != "" {
 		if get("APP_ENV") != "test" || c.Provider != "openai_compatible" || c.Model == "" ||
 			len(c.Model) > 128 || c.Key != "" || enabled || c.Live.ExternalAuthorized || !c.Live.Kill ||

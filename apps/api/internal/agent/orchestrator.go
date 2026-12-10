@@ -107,6 +107,11 @@ func Run(ctx context.Context, p Provider, c config.Agent, history []Message, run
 
 func withLanguageHints(c config.Agent, content string) string {
 	prepared := c.Lexicon.Prepare(content)
+	if prepared.Normalized != content {
+		// Keep the customer's original and label the canonical spelling as data.
+		normalized, _ := json.Marshal(prepared.Normalized)
+		content += "\n[Нормализованное написание] " + string(normalized)
+	}
 	if len(prepared.Hints) == 0 {
 		return content
 	}
