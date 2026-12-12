@@ -1,7 +1,7 @@
 "use client";
 import Link from "next/link";
 import {usePathname, useSearchParams} from "next/navigation";
-const names: Record<string,string> = {command:"Business Manager",team:"Сотрудники и подписка",workshop:"Заявки автосервиса",orders:"Заявки",products:"Товары",catalog:"Качество каталога",inventory:"Остатки",categories:"Категории",conversations:"Inbox","ai-settings":"AI-ассистент",integrations:"Каналы связи",settings:"Настройки",onboarding:"Начало работы",organizations:"Организации",demo:"Демонстрация","ai-playground":"Тестовый чат",operations:"Обработка сообщений"};
+const names: Record<string,string> = {command:"Business Manager",team:"Сотрудники и подписка",workshop:"Заявки автосервиса",orders:"Заявки",products:"Товары",catalog:"Качество каталога",inventory:"Остатки",categories:"Категории",conversations:"Диалоги","ai-settings":"AI-ассистент",integrations:"Каналы связи",settings:"Настройки",onboarding:"Начало работы",organizations:"Организации",demo:"Демонстрация","ai-playground":"Тестовый чат",operations:"Обработка сообщений"};
 export function Breadcrumbs() {
   const pathname = usePathname();
   const org = useSearchParams().get("org");

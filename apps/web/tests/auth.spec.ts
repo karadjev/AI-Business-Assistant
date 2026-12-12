@@ -118,11 +118,11 @@ test("регистрация, Mailpit, сессия, организации, XSS
  const botId=Date.now();
  await page.goto(`/dashboard/integrations/telegram?org=${sandbox}`);
  await expect(page.getByRole("heading",{name:"Telegram · тестовая интеграция",exact:true})).toBeVisible();
- await page.getByLabel("Тестовый credential (mock:10001)").fill(`mock:${botId}`);
+ await page.getByLabel("Данные подключения (например, mock:10001)").fill(`mock:${botId}`);
  await page.getByRole("button",{name:"Проверить и подключить",exact:true}).click();
  await expect(page.getByText(new RegExp(`@mock_shop_${botId}_bot`))).toBeVisible();
  const botStatus=async()=>await (await page.request.get(`/api/v1/organizations/${sandbox}/integrations/telegram`)).json();
- const pushTelegram=async(update:number,text:string,callback="")=>{await page.getByLabel("Update ID (уникальный, по порядку)").fill(String(update));await page.getByLabel("Сообщение",{exact:true}).fill(text);await page.getByLabel("Callback (пусто для сообщения)").fill(callback);await page.getByRole("button",{name:"Сохранить update",exact:true}).click();await expect(page.getByRole("status")).toContainText(/Событие надёжно сохранено|Повторное событие/);};
+ const pushTelegram=async(update:number,text:string,callback="")=>{await page.getByLabel("Номер события (уникальный, по порядку)").fill(String(update));await page.getByLabel("Сообщение",{exact:true}).fill(text);await page.getByLabel("Код действия (пусто для сообщения)").fill(callback);await page.getByRole("button",{name:"Сохранить событие",exact:true}).click();await expect(page.getByRole("status")).toContainText(/Событие надёжно сохранено|Повторное событие/);};
  await pushTelegram(101,"Есть PLAY5?");
  await expect.poll(async()=>{const st=await botStatus();return st.integration.deliveries.some((d:{payload:{text?:string}})=>d.payload.text?.includes("1100.05 RUB"));},{timeout:15000}).toBe(true);
  const beforeTelegramOrders=await (await page.request.get(`/api/v1/organizations/${sandbox}/orders`)).json();expect(beforeTelegramOrders.items.filter((o:{source:string})=>o.source==="telegram")).toHaveLength(0);

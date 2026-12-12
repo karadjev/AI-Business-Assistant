@@ -14,7 +14,7 @@ export default async function Page({searchParams}:{searchParams:Promise<{org?:st
    else if(channel==="whatsapp"&&result.configured===false)label="Тестовый канал недоступен";
    else if(!result.integration)label="Не настроен";
    else if(!result.integration.active)label="Подключение отключено";
-   else if(channel==="telegram"&&result.integration.last_error)label="Требуется проверить webhook";
+   else if(channel==="telegram"&&result.integration.last_error)label="Требуется проверить приём сообщений";
    else if(channel==="whatsapp"&&result.integration.sending_enabled===false)label="Приём настроен · отправка выключена";
    else label="Тестовое подключение активно";
   }else error=result.error?.message??`Ошибка ${r.status}`;}catch{error="Не удалось проверить состояние. Повторите загрузку раздела.";}
@@ -24,7 +24,7 @@ export default async function Page({searchParams}:{searchParams:Promise<{org?:st
  let label="Состояние неизвестно";
  if(org.role!=="owner")label="Доступно владельцу";
  else try{const response=await request(`organizations/${org.id}/integrations/instagram`);if(response.ok){const result=await response.json();label=instagramStatuses[result.connection?.status??"not_connected"]??"Состояние неизвестно";}}catch{label="Состояние неизвестно";}
- return <section className="channel-card"><div className="channel-card-top"><span className="channel-card-symbol" aria-hidden="true"><Icon name="instagram"/></span><h2>Instagram</h2><StatusBadge tone="neutral">{label}</StatusBadge></div><p>Instagram Direct для профессиональных аккаунтов Business и Creator.</p><p className="channel-note">Только MOCK. Реальная авторизация и отправка выключены.</p><Link prefetch={false} className="button secondary" href={`/dashboard/integrations/instagram?org=${encodeURIComponent(org.id)}`}>Настройки Instagram <span aria-hidden="true">→</span></Link></section>;
+ return <section className="channel-card"><div className="channel-card-top"><span className="channel-card-symbol" aria-hidden="true"><Icon name="instagram"/></span><h2>Instagram</h2><StatusBadge tone="neutral">{label}</StatusBadge></div><p>Instagram Direct для профессиональных аккаунтов Business и Creator.</p><p className="channel-note">Тестовый режим. Рабочая авторизация и отправка выключены.</p><Link prefetch={false} className="button secondary" href={`/dashboard/integrations/instagram?org=${encodeURIComponent(org.id)}`}>Настройки Instagram <span aria-hidden="true">→</span></Link></section>;
  })()}</div>}
  {org?.role==="owner"&&<section className="panel" aria-label="Подготовка рабочих каналов">
   <h2>Подготовка рабочих каналов</h2>

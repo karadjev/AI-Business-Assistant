@@ -22,10 +22,11 @@ test('current production: three shops, Telegram and WhatsApp, consent/staff rese
   for(const channel of ['telegram','whatsapp'] as const){
    await page.goto(`/dashboard/integrations/${channel}?org=${shop.id}`);let counter=100;
    if(channel==='telegram'){
-    await page.getByLabel('Тестовый credential (mock:10001)').fill('mock:'+String(runBase+index));await page.getByRole('button',{name:'Проверить и подключить',exact:true}).click();await expect(page.getByText(new RegExp('@mock_shop_'+(runBase+index)+'_bot'))).toBeVisible();
+    await page.getByLabel('Данные подключения (например, mock:10001)').fill('mock:'+String(runBase+index));await page.getByRole('button',{name:'Проверить и подключить',exact:true}).click();await expect(page.getByText(new RegExp('@mock_shop_'+(runBase+index)+'_bot'))).toBeVisible();
    }else{
-    await expect(page.getByRole('heading',{name:'WhatsApp · MOCK',exact:true})).toBeVisible();await page.getByLabel('Phone Number ID',{exact:true}).fill(String(runBase+100+index));await page.getByRole('button',{name:'Сохранить mock-конфигурацию',exact:true}).click();await expect(page.getByText(/Phone Number ID:.*mock настроен/)).toBeVisible();await page.getByRole('button',{name:'Включить mock-отправку',exact:true}).click();await expect(page.getByRole('button',{name:'Остановить mock-отправку',exact:true})).toBeVisible();
+    await expect(page.getByRole('heading',{name:'Настройка WhatsApp',exact:true})).toBeVisible();await page.getByLabel('Идентификатор номера телефона',{exact:true}).fill(String(runBase+100+index));await page.getByRole('button',{name:'Сохранить тестовую настройку',exact:true}).click();await expect(page.getByText(/Номер телефона в тестовой настройке:/)).toBeVisible();await page.getByRole('button',{name:'Включить тестовую отправку',exact:true}).click();await expect(page.getByRole('button',{name:'Остановить тестовую отправку',exact:true})).toBeVisible();
     execFileSync(bin,['wa-safety',shop.id]);await page.reload();
+    await page.getByText('Бюджет, шаблоны и проверка подключения',{exact:true}).click();
     const safety=page.getByRole('region',{name:'Финансовая безопасность WhatsApp'});
     await expect(safety.getByText(/Лимит: 0 RUB/)).toBeVisible();
     await expect(safety.getByRole('heading',{name:'browser_synthetic_approved · ru',exact:true})).toBeVisible();
@@ -43,9 +44,9 @@ test('current production: three shops, Telegram and WhatsApp, consent/staff rese
    const state=async()=>{await new Promise(r=>setTimeout(r,5500));let response=await page.request.get(root+`/integrations/${channel}`);if(response.status()===429){await new Promise(r=>setTimeout(r,61000));response=await page.request.get(root+`/integrations/${channel}`)}expect(response.status()).toBe(200);return response.json()};
    const deliveries=async():Promise<Delivery[]>=>{const s=await state();return channel==='telegram'?s.integration.deliveries:s.deliveries};
    const push=async(text:string,action='')=>{await new Promise(r=>setTimeout(r,2500));counter++;if(channel==='telegram'){
-    await page.getByLabel('Update ID (уникальный, по порядку)').fill(String(counter));await page.getByLabel('Сообщение',{exact:true}).fill(text);await page.getByLabel('Callback (пусто для сообщения)').fill(action);await page.getByRole('button',{name:'Сохранить update',exact:true}).click();
+    await page.getByLabel('Номер события (уникальный, по порядку)').fill(String(counter));await page.getByLabel('Сообщение',{exact:true}).fill(text);await page.getByLabel('Код действия (пусто для сообщения)').fill(action);await page.getByRole('button',{name:'Сохранить событие',exact:true}).click();
    }else{
-    await page.getByLabel('Уникальный ID сообщения').fill('fixture-'+counter);await page.getByLabel('Текст',{exact:true}).fill(text);await page.getByLabel('Действие кнопки (необязательно)').fill(action);await page.getByRole('button',{name:'Сохранить подписанное fixture-событие',exact:true}).click();
+    await page.getByLabel('Уникальный ID сообщения').fill('fixture-'+counter);await page.getByLabel('Текст',{exact:true}).fill(text);await page.getByLabel('Действие кнопки (необязательно)').fill(action);await page.getByRole('button',{name:'Сохранить тестовое сообщение',exact:true}).click();
    }};
    if(index===0){
     execFileSync(bin,['stock-state',shop.id,'STALE']);

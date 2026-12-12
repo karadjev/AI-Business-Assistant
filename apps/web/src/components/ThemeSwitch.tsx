@@ -45,6 +45,6 @@ export function ThemeSwitch() {
         : mode === "dark" ? <path d="M20 15.3A8.8 8.8 0 0 1 8.7 4 8.6 8.6 0 1 0 20 15.3Z"/>
         : <path d="M3 5h18v13H3zM8 21h8m-4-3v3"/>}
     </svg>
-    <span className="theme-label">Оформление</span>
+    <span className="theme-label">Тема</span>
   </button>;
 }

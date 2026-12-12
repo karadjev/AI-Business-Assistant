@@ -66,7 +66,7 @@ export function InboxReview({org,conversation,owner,enabled,details}:{
 
   return <section className="panel inbox-review" aria-label="Состояние обращения" aria-busy={busy}>
     <h2>Согласование ответов AI</h2>
-    {enabled?<p>Ответы управляющего в тестовом Inbox проходят согласование владельца.</p>:<p>Согласование ответов управляющего выключено.</p>}
+    {enabled?<p>Ответы управляющего в тестовых диалогах проходят согласование владельца.</p>:<p>Согласование ответов управляющего выключено.</p>}
     {owner&&!enabled&&<button type="button" disabled={busy} onClick={()=>void submit("inbox",{})}>Включить согласование в тестовом контуре</button>}
     {details&&<><p><strong>Карточка клиента</strong> · {channelLabels[details.customer.channel]??details.customer.channel} · {details.customer.id.slice(0,8)}</p>
       {details.staff_task&&<p><strong>{details.staff_task.status==="pending"?"Ожидает ответа сотрудника":"Сотрудник ответил"}</strong> · Задача №{details.staff_task.id.slice(0,8)}</p>}
@@ -96,7 +96,7 @@ export function InboxReview({org,conversation,owner,enabled,details}:{
       {conversation&&details.drafts.map(draft=><article className="inbox-draft" key={draft.task_id}>
         <p><strong>{decisions[draft.status]??draft.status}</strong> · {new Date(draft.expires_at).toLocaleString("ru-RU")}</p>
         <p>{draft.body}</p>
-        {draft.status==="approved"&&details.customer.channel==="instagram"&&<p>Ответ сохранён в Inbox. Отправка Instagram выключена.</p>}
+        {draft.status==="approved"&&details.customer.channel==="instagram"&&<p>Ответ сохранён в диалоге. Отправка Instagram выключена.</p>}
         {owner&&draft.status==="pending"&&<>
           <button type="button" disabled={busy} onClick={()=>void submit(`conversations/${conversation}/inbox/${draft.task_id}`,{decision:"approved"})}>{details.customer.channel==="instagram"?"Одобрить и сохранить в Inbox":"Одобрить тестовый ответ"}</button>
           <button type="button" disabled={busy} onClick={()=>void submit(`conversations/${conversation}/inbox/${draft.task_id}`,{decision:"rejected"})}>Отклонить</button>

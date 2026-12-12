@@ -60,7 +60,7 @@ export function InstallmentDemo({org, owner}: {org: string; owner: boolean}) {
   }
 
   return <section className="panel" aria-labelledby="installment-title">
-    <h2 id="installment-title">Предварительные обращения · SYNTHETIC / MOCK</h2>
+    <h2 id="installment-title">Предварительные обращения · тестовый режим</h2>
     <p>Показ использует вымышленные ответы из утверждённой базы. Клиентские данные и условия финансирования не запрашиваются.</p>
     {error && <p role="alert">{error}</p>}
     {notice && <p role="status">{notice}</p>}

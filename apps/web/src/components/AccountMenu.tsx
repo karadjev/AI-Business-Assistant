@@ -11,5 +11,5 @@ export function AccountMenu({name,email}:{name:string;email:string}) {
   const label = friendlyName(name);
   return <details className="profile-menu" ref={details} onKeyDown={event => {
     if (event.key === "Escape" && details.current?.open) {details.current.open = false; summary.current?.focus();}
-  }}><summary ref={node => {summary.current = node;}} aria-label={`Профиль: ${label}`}><span className="profile-avatar" aria-hidden="true">{label[0].toUpperCase()}</span><span className="profile-name">{label}</span><Icon name="chevron"/></summary><div className="profile-popover"><strong>Данные аккаунта</strong><p>{email}</p><Logout/></div></details>;
+  }}><summary ref={node => {summary.current = node;}} aria-label={`Профиль: ${label}`}><span className="profile-avatar" aria-hidden="true" data-initial={label[0].toUpperCase()}/><span className="profile-name">{label}</span><Icon name="chevron"/></summary><div className="profile-popover"><strong>Данные аккаунта</strong><p>{email}</p><Logout/></div></details>;
 }

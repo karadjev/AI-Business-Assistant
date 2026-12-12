@@ -72,7 +72,7 @@ export function Sidebar({organizations}: {organizations:Organization[]}) {
         <Link prefetch={false} href="/dashboard/organizations" onClick={() => {if (orgPicker.current) orgPicker.current.open = false;}}>Все организации</Link>
       </nav>
     </details>
-    <button type="button" className="sidebar-palette" aria-label="Быстрый переход" onClick={() => {setQuery("");dialog.current?.showModal();}}><Icon name="search"/><span>Быстрый переход</span><kbd>⌘ K</kbd></button>
+    <button type="button" className="sidebar-palette" aria-label="Быстрый переход" aria-keyshortcuts="Control+K Meta+K" onClick={() => {setQuery("");dialog.current?.showModal();}}><Icon name="search"/><span>Быстрый переход</span><kbd aria-hidden="true"/></button>
     <details id="sidebar-extra" ref={more} className="secondary-nav" onKeyDown={event => {
       if (event.key === "Escape" && more.current?.open) {more.current.open = false;more.current.querySelector("summary")?.focus();}
     }}>

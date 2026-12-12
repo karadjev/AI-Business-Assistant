@@ -17,7 +17,7 @@ test("Instagram unavailable state and mobile layout",async({page},info)=>{
  await expect(page.getByRole("heading",{name:"Instagram",exact:true})).toBeVisible();
  await page.getByRole("link",{name:/Настройки Instagram/}).click();
  await expect(page.getByText("Не подключён",{exact:true}).first()).toBeVisible();
- await expect(page.getByRole("button",{name:"Подключить MOCK Instagram",exact:true})).toBeDisabled();
+ await expect(page.getByRole("button",{name:"Подключить тестовый Instagram",exact:true})).toBeDisabled();
  await expect(page.getByText("Не подтверждена",{exact:true})).toBeVisible();
  await expect(page.getByText("Не предоставлен",{exact:true})).toBeVisible();
  await page.setViewportSize({width:390,height:844});
