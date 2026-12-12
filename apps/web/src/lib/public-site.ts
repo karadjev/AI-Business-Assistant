@@ -13,6 +13,6 @@ export function publicMetadata(path:string, title:string, description:string):Me
     description,
     alternates:{canonical:path},
     openGraph:{title: path === "/" ? siteName : `${title} · ${siteName}`, description, url:path,
-      siteName, locale:"ru_RU", type:"website", images:[{url:"/approved-home-art.webp",width:740,height:512,alt:siteName}]},
+      siteName, locale:"ru_RU", type:"website"},
   };
 }

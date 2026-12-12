@@ -16,6 +16,8 @@ const paths = {
   settings:"M4 7h16 M4 17h16 M8 4v6 M16 14v6",
   arrow:"M4 12h16 m-6-6 6 6-6 6",
   channels:"M5 5h5v5H5Z M14 14h5v5h-5Z M10 7h7v7 M7 10v7h7",
+  menu:"M3 6h18 M3 12h18 M3 18h18",
+  plus:"M12 4v16 M4 12h16",
   more:"M5 11h.01 M12 11h.01 M19 11h.01",
   chevron:"m9 5 7 7-7 7",
   search:"M21 21l-5-5 M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0",

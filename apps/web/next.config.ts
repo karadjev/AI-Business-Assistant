@@ -11,8 +11,6 @@ const config: NextConfig = {
   {key:"Permissions-Policy",value:"camera=(), microphone=(), geolocation=()"},
  ]}, {source:"/:page(login|register|forgot-password|reset-password|verify-email)", headers:[
    {key:"X-Robots-Tag",value:"noindex, nofollow"},
- ]}, {source:"/approved-home-art.webp", headers:[
-   {key:"Cache-Control",value:"public, max-age=86400"},
  ]}]},
 };
 export default config;

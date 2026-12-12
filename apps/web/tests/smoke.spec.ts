@@ -1,7 +1,7 @@
 import {test,expect} from "@playwright/test";
 
 test("главная страница и серверная защита кабинета",async({page},testInfo)=>{
- await page.goto("/");await expect(page.getByRole("heading",{level:1})).toHaveText(/Развивайте бизнес\s*с искусственным интеллектом/);
+ await page.goto("/");await expect(page.getByRole("heading",{level:1})).toHaveText("ИИ-ассистенты для роста вашего бизнеса");
  await page.screenshot({path:testInfo.outputPath("home-desktop.png"),fullPage:true});
  for(const path of ["/dashboard/command","/dashboard/products","/dashboard/categories","/dashboard/inventory","/dashboard/products/new","/dashboard/orders","/dashboard/ai-playground"]){await page.goto(path);await expect(page).toHaveURL(/\/login$/);}
  await page.goto("/dashboard");await expect(page).toHaveURL(/\/login$/);await expect(page.getByRole("heading",{name:"Войти в кабинет"})).toBeVisible();

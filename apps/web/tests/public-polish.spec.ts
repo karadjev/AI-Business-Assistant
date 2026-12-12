@@ -1,7 +1,7 @@
 import {expect, test} from "@playwright/test";
 
 const publicPages = [
-  ["/","Главная",/Развивайте бизнес/], ["/features","Возможности",/^Возможности$/],
+  ["/","Главная",/ИИ-ассистенты для роста вашего/], ["/features","Возможности",/^Возможности$/],
   ["/solutions","Решения",/^Решения$/], ["/pricing","Тарифы",/^Тарифы$/],
   ["/resources","Ресурсы",/^Ресурсы$/],
 ] as const;
@@ -58,7 +58,6 @@ test("мобильное меню, системная тема и сохране
   await page.emulateMedia({colorScheme:"light"});
   await expect.poll(background).not.toBe(dark);
   await theme.click();
-  const light = await background();
   await theme.click();
   await expect.poll(background).toBe(dark);
   await page.reload();
@@ -71,8 +70,15 @@ test("мобильное меню, системная тема и сохране
   await page.getByRole("navigation",{name:"Основная навигация"}).getByRole("link",{name:"Возможности"}).click();
   await expect(page).toHaveURL(/\/features$/);
   await expect(page.locator(".public-nav-mobile")).not.toHaveAttribute("open","");
+  await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
+  const featuresDark = await background();
   await theme.click();
-  await expect.poll(background).toBe(light);
+  await expect(theme).toHaveAccessibleName(/как в системе/);
+  await expect.poll(background).not.toBe(featuresDark);
+  await theme.click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme","light");
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme","light");
   for(const width of [360,390,768,1024,1280,1440,1920]) {
     await page.setViewportSize({width,height:900});
     for(const [path] of publicPages) {
