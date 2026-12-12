@@ -11,7 +11,7 @@ for(const channel of ['telegram','whatsapp'] as const){
   const seed=()=>JSON.parse(execFileSync(bin,['demo',run],{encoding:'utf8'})) as Fixture;
   const concurrent=await Promise.all([promisify(execFile)(bin,['demo',run],{encoding:'utf8'}),promisify(execFile)(bin,['demo',run],{encoding:'utf8'})]);const f=JSON.parse(concurrent[0].stdout) as Fixture;expect(JSON.parse(concurrent[1].stdout)).toEqual(f);expect(seed()).toEqual(f);
   const p=await login(browser,f.owner);const root=`/api/v1/organizations/${f.org}`;const began=Date.now();let narrated=0;
-  const go=async(n:number)=>{await p.getByRole('navigation',{name:'Шаги демонстрации'}).getByRole('button',{name:new RegExp('^'+(n+1)+'\\. ')}).click();await expect(p.getByText(`Шаг ${n+1} из 9`,{exact:false})).toBeVisible()};
+  const go=async(n:number)=>{await p.getByRole('navigation',{name:'Шаги демонстрации'}).getByRole('button',{name:new RegExp('^'+(n+1)+'\\. ')}).click();await expect(p.getByText(`Шаг ${n+1} из 9`,{exact:true})).toBeVisible()};
   const narrate=async(seconds:number)=>{if(process.env.ABA_DEMO_PRESENTATION==='1'){await p.waitForTimeout(seconds*1000);narrated+=seconds*1000}};
   const ownOrders=async()=>((await (await p.request.get(root+'/orders')).json()).items as {id:string;status:string;source:string;conversation_id:string}[]).filter(o=>o.source===channel);
   const stock=async()=>((await (await p.request.get(root+'/inventory?page_size=100')).json()).items as {variant_id:string;quantity_reserved:number;quantity_on_hand:number}[]).find(i=>i.variant_id===f.variant)!;

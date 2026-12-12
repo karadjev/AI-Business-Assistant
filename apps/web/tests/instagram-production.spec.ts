@@ -21,7 +21,7 @@ test("Instagram unavailable state and mobile layout",async({page},info)=>{
  await expect(page.getByText("Не подтверждена",{exact:true})).toBeVisible();
  await expect(page.getByText("Не предоставлен",{exact:true})).toBeVisible();
  await page.setViewportSize({width:390,height:844});
- await expect(page.getByRole("heading",{name:"Instagram",exact:true})).toBeVisible();
+ await expect(page.getByRole("heading",{name:"Instagram",exact:true,level:1})).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
  await page.screenshot({path:info.outputPath("instagram-mobile.png"),fullPage:true});
 });
