@@ -57,7 +57,7 @@ test("flagship onboarding, approval, saved result and password recovery", async 
   await page.getByRole("button",{name:"Показать",exact:true}).click();
   await expect(page.getByLabel("Пароль",{exact:true})).toHaveAttribute("type","text");
   await page.getByRole("button",{name:"Скрыть",exact:true}).click();
-  await page.getByRole("button",{name:"Создать аккаунт",exact:true}).click();
+  await page.getByRole("button",{name:"Зарегистрироваться",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Проверьте почту"})).toBeFocused();
   await expect(page.getByText(email,{exact:true})).toBeVisible();
   const verification = await mailLink(request,email,"verify-email");
@@ -128,13 +128,13 @@ test("flagship onboarding, approval, saved result and password recovery", async 
 
   await page.setViewportSize({width:390,height:844});
   const nav = page.getByRole("navigation",{name:"Основные разделы"});
-  await nav.getByRole("link",{name:"Обзор",exact:true}).click();
+  await nav.getByRole("link",{name:"Главная",exact:true}).click();
   await expect(page.getByRole("heading",{name:organization,exact:true})).toBeVisible();
   await page.keyboard.press("Control+k");
   const palette = page.getByRole("dialog",{name:"Быстрый переход"});
   await expect(palette.getByLabel("Название раздела")).toBeFocused();
-  await palette.getByLabel("Название раздела").fill("Business");
-  await palette.getByRole("link",{name:"Business Manager"}).click();
+  await palette.getByLabel("Название раздела").fill("AI-агенты");
+  await palette.getByRole("link",{name:"AI-агенты",exact:true}).click();
   await expect(page).toHaveURL(/\/dashboard\/command/);
   await expect(palette).not.toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
@@ -162,7 +162,7 @@ test("test checkout activates only the paid agent after a signed payment", async
   await page.goto("/register");
   await page.getByLabel("Email",{exact:true}).fill(email);
   await page.getByLabel("Пароль",{exact:true}).fill(password);
-  await page.getByRole("button",{name:"Создать аккаунт",exact:true}).click();
+  await page.getByRole("button",{name:"Зарегистрироваться",exact:true}).click();
   await expect(page.getByRole("heading",{name:"Проверьте почту"})).toBeFocused();
   await page.goto(await mailLink(request,email,"verify-email"));
   await page.getByRole("button",{name:"Подтвердить email",exact:true}).click();

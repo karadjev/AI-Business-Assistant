@@ -15,7 +15,7 @@ export default async function Page({searchParams}:{searchParams:Promise<{org?:st
  const usageData=usage.ok?await usage.json():null;
  return <main id="main" tabIndex={-1} className="team-workspace"><PageIntro title="Сотрудники и ресурсы"/>
   {team.ok&&usageData?<OrganizationTeam key={org.id} org={org.id} team={await team.json()} usage={usageData}/>:<p role="alert">Не удалось загрузить данные организации.</p>}
-  {commercial.ok?<CommercialPlan key={org.id} org={org.id} state={await commercial.json()} legacyStaffLimit={usageData?.staff_limit}/>:<p role="alert">Тариф и лимиты временно недоступны.</p>}
+  <div id="subscription">{commercial.ok?<CommercialPlan key={org.id} org={org.id} state={await commercial.json()} legacyStaffLimit={usageData?.staff_limit}/>:<p role="alert">Тариф и лимиты временно недоступны.</p>}</div>
   {marketplace.ok?<AgentMarketplace key={org.id} org={org.id} marketplace={await marketplace.json()} billing={billing?.ok?await billing.json():null}/>:<p role="alert">Маркетплейс временно недоступен.</p>}
  </main>;
 }

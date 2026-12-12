@@ -12,7 +12,7 @@ export function csrf() {
 type Kind = "register"|"login"|"verify"|"forgot"|"reset"|"create"|"settings";
 
 const actions = {
-  register:"Создать аккаунт", login:"Войти", verify:"Подтвердить email", forgot:"Отправить ссылку",
+  register:"Зарегистрироваться", login:"Войти", verify:"Подтвердить email", forgot:"Отправить ссылку",
   reset:"Сохранить пароль", create:"Создать организацию", settings:"Сохранить настройки",
 };
 
@@ -172,7 +172,7 @@ export function IdentityForm({kind,organization}: {kind:Kind; organization?:Orga
     {kind === "reset" && <p className="auth-link"><Link prefetch={false} href="/forgot-password">Запросить новую ссылку</Link></p>}
     {["register","verify","forgot","reset"].includes(kind) && <p className="auth-link"><Link prefetch={false} href="/login">Перейти ко входу</Link></p>}
     {kind === "login" && <div className="auth-link auth-link-list">
-      <Link prefetch={false} href="/register">Создать аккаунт</Link>
+      <Link prefetch={false} href="/register">Зарегистрироваться</Link>
       <Link prefetch={false} href="/forgot-password">Забыли пароль?</Link>
       <Link prefetch={false} href="/verify-email">Подтвердить email</Link>
     </div>}

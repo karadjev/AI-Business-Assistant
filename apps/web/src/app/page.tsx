@@ -1,70 +1,47 @@
 import Link from "next/link";
-import {intelligenceTeam} from "@/components/IntelligenceCore";
-import {AgentIcon, Icon} from "@/components/ProductUI";
+import {Icon, type IconName} from "@/components/ProductUI";
 
-const steps = [
-  {icon: "chat", title: "Клиент задаёт вопрос", description: "Например, уточняет наличие товара или условия услуги."},
-  {icon: "ai", title: "AI-команда готовит ответ", description: "Business Manager подбирает специалистов и собирает ответ на основе данных организации."},
-  {icon: "check", title: "Сотрудник проверяет результат", description: "Заявку, резерв или черновик можно проверить и согласовать в кабинете."},
-] as const;
-
-const channels = [["telegram","Telegram"],["whatsapp","WhatsApp"],["instagram","Instagram"]] as const;
-
-const principles = [
-  {icon: "catalog", title: "Торговля и услуги", description: "Ведите каталог, остатки и заявки. Выберите профиль, чтобы получить поручения для вашей отрасли."},
-  {icon: "ai", title: "Семь AI-агентов", description: "Business Manager распределяет поручения между специалистами и собирает результаты."},
-  {icon: "channels", title: "Каналы под вашим контролем", description: "Подключения настраиваются отдельно для каждой организации."},
-] as const;
+const highlights: {id:string; icon:IconName; title:string; copy:string; href:string}[] = [
+  {id:"agents", icon:"robot", title:"AI-агенты", copy:"Команда цифровых сотрудников для вашего бизнеса.", href:"#workflow"},
+  {id:"analytics", icon:"analytics", title:"Аналитика", copy:"Просматривайте результаты и отчёты по работе бизнеса.", href:"/dashboard#activity"},
+  {id:"automation", icon:"bolt", title:"Автоматизация", copy:"Сокращайте рутину и экономьте время.", href:"/dashboard/command"},
+  {id:"integration", icon:"layers", title:"Интеграции", copy:"Telegram, WhatsApp и Instagram в одном кабинете.", href:"#channels"},
+];
 
 export default function Home() {
-  return (
-    <main id="main" tabIndex={-1} className="landing">
-      <section className="hero">
-        <p className="eyebrow">Для малого бизнеса</p>
-        <h1>Ближе к клиентам.<br/><span>С помощью ИИ.</span></h1>
-        <p className="hero-copy">Семь AI-агентов помогают разбирать обращения, вести каталог и анализировать бизнес. Работайте с результатами и согласовывайте решения в одном кабинете.</p>
+  return <main id="main" tabIndex={-1} className="approved-home">
+    <section className="approved-hero" aria-labelledby="hero-title">
+      <div className="approved-hero-copy">
+        <p className="hero-label"><span aria-hidden="true"/>AI-платформа для бизнеса</p>
+        <h1 id="hero-title">Развивайте бизнес<br/>с <span>искусственным интеллектом</span></h1>
+        <p className="hero-description">AI Business Assistant автоматизирует продажи, общение с клиентами,<br className="desktop-break"/> маркетинг, финансы и другие процессы в одном кабинете.</p>
         <div className="hero-actions">
-          <Link prefetch={false} className="button primary" href="/register">Создать аккаунт <Icon name="arrow"/></Link>
-          <Link prefetch={false} className="button secondary" href="/dashboard/demo">Посмотреть демо</Link>
-          <Link prefetch={false} className="button secondary" href="/status">Проверить систему</Link>
+          <Link prefetch={false} className="button primary" href="/register">Зарегистрироваться <Icon name="arrow"/></Link>
+          <Link prefetch={false} className="button secondary" href="/dashboard/demo"><Icon name="play"/>Посмотреть демо</Link>
         </div>
-        <p className="small muted">Демо использует тестовые данные. Сообщения клиентам из демо не отправляются.</p>
-      </section>
-      <section className="flow-card" aria-labelledby="flow-title">
-        <div className="flow-heading">
-          <h2 id="flow-title" className="eyebrow">Как проходит демонстрация</h2>
-          <span className="stage-tag">Тестовые данные</span>
-        </div>
-        <ol className="flow-steps">
-          {steps.map(({icon, title, description}) => (
-            <li className="flow-step" key={icon}>
-              <span className="step-number"><Icon name={icon}/></span>
-              <div><h3>{title}</h3><p>{description}</p></div>
-            </li>
-          ))}
-        </ol>
-        <p className="flow-bottom">В кабинете видны поручение, результат и статус согласования.</p>
-      </section>
-      <section className="principles" aria-label="Возможности AI Business Assistant">
-        {principles.map(({icon, title, description}) => (
-          <article key={icon}>
-            <span className="principle-icon"><Icon name={icon}/></span>
-            <h2>{title}</h2>
-            <p>{description}</p>
-            {icon === "ai" && <ul className="public-agent-list" aria-label="Роли AI-команды">
-              {intelligenceTeam.map(({id, name}) => (
-                <li key={id}><AgentIcon id={id}/>{name}</li>
-              ))}
-            </ul>}
-            {icon === "channels" && <>
-              <ul className="public-channel-list" aria-label="Поддерживаемые каналы">
-                {channels.map(([id, title]) => <li key={id}><Icon name={id}/>{title}</li>)}
-              </ul>
-              <p className="public-channel-note">Статус подключения — в кабинете.</p>
-            </>}
-          </article>
-        ))}
-      </section>
-    </main>
-  );
+      </div>
+      <div className="approved-globe" aria-hidden="true"/>
+      <div className="approved-highlights" id="capabilities">
+        {highlights.map(({id, icon, title, copy, href}) => <Link prefetch={false} className={`approved-highlight highlight-${id}`} href={href} key={id}>
+          <span className="approved-feature-icon"><Icon name={icon}/></span>
+          <strong>{title}</strong><p>{copy}</p><span className="approved-feature-arrow"><Icon name="arrow"/></span>
+        </Link>)}
+      </div>
+    </section>
+    <section className="approved-home-details" aria-label="Работа платформы">
+      <article id="workflow" className="panel"><h2>Как работают AI-агенты</h2><ol>
+        <li>Клиент задаёт вопрос о товаре или услуге.</li>
+        <li>AI-команда использует данные организации и готовит ответ или поручение.</li>
+        <li>Сотрудник проверяет и согласовывает действия, которые требуют подтверждения.</li>
+      </ol><p>Демонстрация использует тестовые данные. Сообщения клиентам из неё не отправляются.</p></article>
+      <article id="channels" className="panel"><h2>Каналы связи</h2>
+        <ul className="approved-channel-list">
+          {([["telegram","Telegram"],["whatsapp","WhatsApp"],["instagram","Instagram"]] as const).map(([id,name]) =>
+            <li key={id}><Icon name={id}/><strong>{name}</strong><span>Тестовый режим</span></li>)}
+        </ul>
+        <p>Рабочее подключение и доступные операции проверяются отдельно для каждой организации.</p>
+        <Link prefetch={false} className="button secondary" href="/dashboard">Личный кабинет <Icon name="arrow"/></Link>
+      </article>
+    </section>
+  </main>;
 }

@@ -3,7 +3,7 @@ test("регистрация, Mailpit, сессия, организации, XSS
  test.setTimeout(180000);
  const email=`browser-${Date.now()}@example.test`;const password="Synthetic-Browser-Password-123!";const badName='<img src=x onerror="window.__xss=1">';
  await page.addInitScript(()=>{(window as unknown as {__xss:number}).__xss=0;});
- await page.goto("/register");await page.getByLabel("Email",{exact:true}).fill(email);await page.getByLabel("Пароль",{exact:true}).fill(password);await page.getByRole("button",{name:"Создать аккаунт"}).click();await expect(page.getByRole("heading",{name:"Проверьте почту"})).toBeVisible();
+ await page.goto("/register");await page.getByLabel("Email",{exact:true}).fill(email);await page.getByLabel("Пароль",{exact:true}).fill(password);await page.getByRole("button",{name:"Зарегистрироваться"}).click();await expect(page.getByRole("heading",{name:"Проверьте почту"})).toBeVisible();
  const mailpit=process.env.TEST_MAILPIT_URL??"http://127.0.0.1:8025";let token="";
  await expect.poll(async()=>{const r=await request.get(mailpit+"/api/v1/messages");const data=await r.json();const message=data.messages.find((m:{To:{Address:string}[]})=>m.To.some(t=>t.Address===email));if(!message)return false;const detail=await (await request.get(mailpit+"/api/v1/message/"+message.ID)).json();token=detail.Text.match(/token=([A-Za-z0-9_-]{43})/)?.[1]??"";return token.length===43;},{timeout:15000}).toBe(true);
  await page.goto(`/verify-email#token=${token}`);await expect(page.getByLabel("Код подтверждения")).toHaveValue(token);await expect(page).toHaveURL(/\/verify-email$/);await page.getByRole("button",{name:"Подтвердить email",exact:true}).click();await expect(page.getByRole("heading",{name:"Email подтверждён"})).toBeVisible();
@@ -14,7 +14,7 @@ test("регистрация, Mailpit, сессия, организации, XSS
  const normal=await page.request.post("/api/v1/organizations",{headers,data:{name:badName,timezone:"Europe/Moscow"}});
  expect(normal.status()).toBe(201);
  await page.goto(`/dashboard?org=${(await normal.json()).id}`);await expect(page.getByRole("heading",{name:badName,exact:true})).toBeVisible();expect(await page.evaluate(()=>(window as unknown as {__xss:number}).__xss)).toBe(0);await expect(page.locator(".module-card img")).toHaveCount(0);
- await page.locator(".secondary-nav summary").click();await page.getByRole("navigation",{name:"Дополнительные разделы"}).getByRole("link",{name:"Настройки",exact:true}).click();await page.getByLabel("Название организации").fill("Магазин после редактирования");await page.getByRole("button",{name:"Сохранить настройки"}).click();await expect(page.getByRole("status")).toContainText("Настройки сохранены");
+ await page.getByRole("navigation",{name:"Основные разделы"}).getByRole("link",{name:"Настройки",exact:true}).click();await page.getByLabel("Название организации").fill("Магазин после редактирования");await page.getByRole("button",{name:"Сохранить настройки"}).click();await expect(page.getByRole("status")).toContainText("Настройки сохранены");
  await page.goto("/dashboard/organizations");await expect(page.getByRole("heading",{name:"Магазин после редактирования"})).toBeVisible();await page.screenshot({path:testInfo.outputPath("organizations.png"),fullPage:true});
 
  // Stage 4: real catalog through BFF, two tabs, two organizations, no fixtures in UI.

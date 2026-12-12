@@ -1,11 +1,11 @@
 import Link from "next/link";
 import {organizations, request} from "@/lib/session";
 import type {AIState} from "@/components/AISettings";
-import type {Order} from "@/lib/workflows";
+import type {Conversation, Order} from "@/lib/workflows";
 import {money} from "@/lib/catalog";
 import {PageIntro, MetricCard, EmptyState, Icon, StatusBadge} from "@/components/ProductUI";
 import {workshopOverview} from "@/lib/workshop-overview";
-import {IntelligenceCore} from "@/components/IntelligenceCore";
+import {DashboardActivity, type DashboardAgent, type DashboardTask} from "@/components/DashboardActivity";
 import {ReloadSection} from "@/components/ReloadSection";
 
 export const metadata = {title:"Главная"};
@@ -25,12 +25,15 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
   }
   const manages = active.is_test && active.can_manage_orders;
   const owner = active.role === "owner";
-  const [state, health, pending, setup, workshop] = await Promise.all([
+  const [state, health, pending, setup, workshop, conversations, team, agentTasks] = await Promise.all([
     manages ? load<AIState>("ai-settings") : null,
     owner ? load<Health>("catalog-control?page=1") : null,
     manages ? load<{items:Order[]}>("orders?status=pending_confirmation&page=1") : null,
     owner ? load<Setup>("onboarding") : null,
     owner && !active.is_test ? workshopOverview(active.id) : null,
+    manages ? load<{items:Conversation[]}>("conversations") : null,
+    owner && active.is_test ? load<{agents:DashboardAgent[]}>("agent-team") : null,
+    owner && active.is_test ? load<{items:DashboardTask[]}>("agent-tasks") : null,
   ]);
   // Never substitute all orders or historical handoff events for current work.
   const waiting = pending?.items.filter(order => order.status === "pending_confirmation");
@@ -44,14 +47,17 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
   const workshopPending = workshop ? workshop.approvals + workshop.marketing_pending : 0;
   const hasTasks = Boolean(waiting?.length || tasks.length || workshopPending);
   return <main id="main" tabIndex={-1} className="overview overview-polished">
-    <section className="overview-welcome shop-context" aria-label="Текущий магазин">
-      <div className="shop-context-copy"><div className="shop-context-meta"><StatusBadge>{active.is_test ? "Тестовый магазин" : "Обычный магазин"}</StatusBadge><span>{owner ? "Владелец" : active.can_manage_orders ? "Сотрудник" : "Просмотр"}</span></div><h1>{active.name}</h1><p>{active.is_test ? "Тестовые данные · реальные отправки отключены" : "Товары и обращения вашего магазина"}</p></div>
-      <div className="shop-context-actions">{list.length > 1 && <details className="store-picker"><summary>Сменить магазин</summary><nav aria-label="Выбор магазина">{list.map(org => <Link prefetch={false} key={org.id} href={`/dashboard?org=${org.id}`} aria-current={org.id === active.id ? "page" : undefined}>{org.name}</Link>)}</nav></details>}<Link prefetch={false} className="button primary" href={manages ? pendingLink : link("products")}>{manages ? "Проверить заказы" : "Открыть товары"}</Link></div>
+    <PageIntro title="Главная" description="Обзор работы вашего бизнеса с AI Business Assistant"/>
+    <section className="overview-metrics approved-metrics" aria-label="Показатели организации">
+      <MetricCard title="Обращения" value={conversations?.items.length ?? "—"} caption="В загруженной выборке" href={manages ? link("conversations") : link("integrations")} icon="chat"/>
+      <MetricCard title="Активные диалоги" value={conversations?.items.filter(row=>row.status==="open").length ?? "—"} caption="Открытые в загруженной выборке" href={manages ? link("conversations") : link("integrations")} icon="user"/>
+      <MetricCard title="Выполненные задачи" value={agentTasks?.items.filter(task=>task.status==="completed").length ?? "—"} caption="В загруженной выборке" href={link("command")} icon="check"/>
+      <MetricCard title="Включённые агенты" value={team?.agents.filter(agent=>agent.enabled).length ?? "—"} caption="По настройкам команды" href={link("command")} icon="analytics"/>
     </section>
-
-    <section className="command-feature overview-command" aria-labelledby="overview-command-title">
-      <div><p className="intelligence-kicker"><span/>AI-команда</p><h2 id="overview-command-title">Что поручим AI?</h2><p>Откройте Business Manager, чтобы увидеть доступные поручения, согласования и историю результатов.</p><Link prefetch={false} className="button primary" href={link("command")}>Открыть Business Manager</Link></div>
-      <IntelligenceCore compact/>
+    <DashboardActivity conversations={conversations?.items??null} agents={team?.agents??null} tasks={agentTasks?.items??null} org={active.id}/>
+    <section className="overview-welcome shop-context" aria-label="Текущий магазин">
+      <div className="shop-context-copy"><div className="shop-context-meta"><StatusBadge>{active.is_test ? "Тестовый магазин" : "Обычный магазин"}</StatusBadge><span>{owner ? "Владелец" : active.can_manage_orders ? "Сотрудник" : "Просмотр"}</span></div><h2>{active.name}</h2><p>{active.is_test ? "Тестовые данные · реальные отправки отключены" : "Товары и обращения вашего магазина"}</p></div>
+      <div className="shop-context-actions">{list.length > 1 && <details className="store-picker"><summary>Сменить магазин</summary><nav aria-label="Выбор магазина">{list.map(org => <Link prefetch={false} key={org.id} href={`/dashboard?org=${org.id}`} aria-current={org.id === active.id ? "page" : undefined}>{org.name}</Link>)}</nav></details>}<Link prefetch={false} className="button primary" href={manages ? pendingLink : link("products")}>{manages ? "Проверить заказы" : "Открыть товары"}</Link></div>
     </section>
     {owner && active.is_test && <p className="overview-profile"><Link prefetch={false} href={`${link("onboarding")}&flow=business`}>Проверить профиль бизнеса</Link></p>}
     <section className="task-panel priority-panel" aria-labelledby="attention-title">

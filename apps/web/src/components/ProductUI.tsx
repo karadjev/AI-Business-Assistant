@@ -1,6 +1,13 @@
 import Link from "next/link";
 import type {ReactNode} from "react";
 const paths = {
+  robot:"M4 9h16v10H4Z M12 9V5 M10 5h4 M8 13h.01 M16 13h.01 M9 16h6 M2 12v4 M22 12v4",
+  bolt:"m13 2-9 12h7l-1 8 10-12h-7Z",
+  layers:"m12 3 9 5-9 5-9-5Z m-9 9 9 5 9-5 m-18 4 9 5 9-5",
+  play:"M7 4v16l13-8Z",
+  user:"M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-8 8a8 8 0 0 1 16 0",
+  bell:"M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4",
+  shield:"M12 3l8 3v5c0 5-4 8-8 10-4-2-8-5-8-10V6Z",
   home:"m3 10 9-7 9 7v10H3Z M9 20v-7h6v7",
   chat:"M4 4h16v12H9l-5 4Z M8 8h8 M8 12h5",
   orders:"M7 4h10v3H7Z M5 6H4v15h16V6h-1 M8 12h8 M8 16h5",
