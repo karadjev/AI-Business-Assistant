@@ -1,6 +1,9 @@
+import {randomUUID} from "node:crypto";
+import {payTestInvoice} from "./synthetic-payment";
 import {test,expect} from "@playwright/test";
 test("регистрация, Mailpit, сессия, организации, XSS и logout",async({page,request},testInfo)=>{
  test.setTimeout(180000);
+ expect(process.env.SMOKE_WEB_URL).toMatch(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/);
  const email=`browser-${Date.now()}@example.test`;const password="Synthetic-Browser-Password-123!";const badName='<img src=x onerror="window.__xss=1">';
  await page.addInitScript(()=>{(window as unknown as {__xss:number}).__xss=0;});
  await page.goto("/register");await page.getByLabel("Email",{exact:true}).fill(email);await page.getByLabel("Пароль",{exact:true}).fill(password);await page.getByRole("button",{name:"Зарегистрироваться"}).click();await expect(page.getByRole("heading",{name:"Проверьте почту"})).toBeVisible();
@@ -58,7 +61,40 @@ test("регистрация, Mailpit, сессия, организации, XSS
  await page.getByRole("button",{name:"Сохранить отрасль",exact:true}).click();
  await expect.poll(async()=>(await (await page.request.get(teamURL)).json()).profile.industry).toBe(previous.industry);
  await page.goto(`/dashboard/products/new?org=${sandbox}`);await page.getByLabel("Название",{exact:true}).fill("Синтетический PLAY5");await page.getByLabel("SKU",{exact:true}).fill("PLAY5");await page.getByLabel("Цена, ₽").fill("1000.05");await page.getByRole("button",{name:"Сохранить товар"}).click();await expect(page).toHaveURL(/products\/[0-9a-f-]{36}\?org=/);await page.getByLabel("Новый остаток").fill("3");await page.getByLabel("Причина",{exact:true}).fill("Синтетическая ручная сверка");await page.getByRole("button",{name:"Скорректировать"}).click();await expect(page.getByText(/Доступно 3, резерв 0/)).toBeVisible();await page.getByRole("button",{name:"Опубликовать",exact:true}).click();await expect(page.getByText("Статус: Опубликован",{exact:true})).toBeVisible();const sandboxProductURL=page.url();
- await page.goto(`/dashboard/ai-playground?org=${sandbox}`);await expect(page.getByText("Симуляция · ответы по тестовому каталогу",{exact:true})).toBeVisible();await page.getByRole("button",{name:"Новый тестовый диалог",exact:true}).click();await expect(page).toHaveURL(/chat=/);const chatURL=page.url();await page.getByLabel("Сообщение",{exact:true}).fill("Есть PLAY5?");const sentReply=page.waitForResponse(r=>r.url().includes("/messages")&&r.request().method()==="POST");await page.getByRole("button",{name:"Отправить сообщение",exact:true}).click();const sentResponse=await sentReply;const sentBody=await sentResponse.json();expect(sentResponse.status(),JSON.stringify(sentBody.error??{})).toBe(200);expect(sentBody.control_mode).toBe("agent");expect(sentBody.messages.some((m:{role:string})=>m.role==="assistant")).toBe(true);await expect(page.locator(".chat-history .assistant")).toContainText("MOCK");await expect(page.getByRole("button",{name:"Выбрать PLAY5",exact:true})).toBeVisible();
+ const playground=`/dashboard/ai-playground?org=${sandbox}`;
+ const submitProductQuestion=async()=>{
+   await page.goto(playground);
+   await expect(page.getByText("Симуляция · ответы по тестовому каталогу",{exact:true})).toBeVisible();
+   await page.getByRole("button",{name:"Новый тестовый диалог",exact:true}).click();
+   await expect(page).toHaveURL(/chat=/);
+   await page.getByLabel("Сообщение",{exact:true}).fill("Есть PLAY5?");
+   const reply=page.waitForResponse(r=>r.url().includes("/messages")&&r.request().method()==="POST");
+   await page.getByRole("button",{name:"Отправить сообщение",exact:true}).click();
+   const response=await reply;
+   expect(response.status()).toBe(200);
+   return response.json();
+ };
+ const billing=`/api/v1/organizations/${sandbox}/agent-billing`;
+ expect((await (await page.request.get(billing)).json()).active_products).toEqual([]);
+ const denied=await submitProductQuestion();
+ const deniedChat=new URL(page.url()).searchParams.get("chat");
+ expect(deniedChat).toBeTruthy();
+ expect(denied.control_mode).toBe("human");
+ expect(denied.messages).toEqual(expect.arrayContaining([expect.objectContaining({role:"system",content:"Доступ агента поддержки не активен. Диалог передан сотруднику."})]));
+ expect(denied.messages.some((m:{role:string})=>m.role==="assistant")).toBe(false);
+ const issued=await page.request.post(billing,{headers,data:{action:"invoice",request_key:randomUUID(),product_codes:["CUSTOMER_SUPPORT"]}});
+ expect(issued.ok()).toBe(true);
+ const {invoices:[invoice]}=await issued.json();
+ expect(invoice.status).toBe("pending");
+ await payTestInvoice(request,sandbox,invoice);
+ await expect.poll(async()=>(await (await page.request.get(billing)).json()).active_products).toEqual(["CUSTOMER_SUPPORT"]);
+
+ const sentBody=await submitProductQuestion();
+ const chatURL=page.url();
+ expect(new URL(chatURL).searchParams.get("chat")).not.toBe(deniedChat);
+ const persistedHandoff=await page.request.get(`/api/v1/organizations/${sandbox}/conversations/${deniedChat}`);
+ expect((await persistedHandoff.json()).control_mode).toBe("human");
+ expect(sentBody.control_mode).toBe("agent");expect(sentBody.messages.some((m:{role:string})=>m.role==="assistant")).toBe(true);await expect(page.locator(".chat-history .assistant")).toContainText("MOCK");await expect(page.getByRole("button",{name:"Выбрать PLAY5",exact:true})).toBeVisible();
  const getStock=async()=>{const result=await (await page.request.get(`/api/v1/organizations/${sandbox}/inventory`)).json();return result.items[0];};expect((await getStock()).quantity_reserved).toBe(0);
  let checkPriceConflict=true;
  const createRequest=async()=>{await page.getByRole("button",{name:"Выбрать PLAY5",exact:true}).click();await page.getByRole("button",{name:"Обновить предложение цены",exact:true}).click();await expect(page.getByRole("heading",{name:"Предложение на 5 минут"})).toBeVisible();await expect(page.getByRole("button",{name:"Подтверждаю создание тестовой заявки"})).toBeDisabled();if(checkPriceConflict){checkPriceConflict=false;const priceTab=await page.context().newPage();await priceTab.goto(sandboxProductURL);const variant=priceTab.locator("section.module-card").filter({has:priceTab.getByRole("heading",{name:"PLAY5 · Основной"})});await variant.getByLabel("Цена, ₽").fill("1100.05");const changedPrice=priceTab.waitForResponse(r=>r.url().includes("/variants/")&&r.request().method()==="PATCH");await priceTab.getByRole("button",{name:"Сохранить вариант",exact:true}).click();expect((await changedPrice).status()).toBe(200);await priceTab.close();await page.getByLabel("Согласен с позициями и ценой этой тестовой заявки").check();await page.getByRole("button",{name:"Подтверждаю создание тестовой заявки"}).click();await expect(page.locator("main").getByRole("alert")).toContainText("Цена или характеристики изменились");const pending=await (await page.request.get(`/api/v1/organizations/${sandbox}/orders`)).json();expect(pending.items).toHaveLength(0);await page.getByRole("button",{name:"Обновить предложение цены"}).click();await expect(page.getByText(/Итого:.*1.100,05/)).toBeVisible();await expect(page.getByLabel("Согласен с позициями и ценой этой тестовой заявки")).not.toBeChecked();}

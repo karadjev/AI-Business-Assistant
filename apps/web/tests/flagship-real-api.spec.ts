@@ -1,5 +1,7 @@
-import {createHmac,randomUUID} from "node:crypto";
+import {randomUUID} from "node:crypto";
 import {expect, test, type APIRequestContext, type Page} from "@playwright/test";
+
+import {payTestInvoice} from "./synthetic-payment";
 
 const origin = process.env.SMOKE_WEB_URL;
 const mailpit = process.env.TEST_MAILPIT_URL;
@@ -33,15 +35,6 @@ async function login(page:Page, email:string, password:string) {
   await page.getByLabel("Пароль",{exact:true}).fill(password);
   await page.getByRole("button",{name:"Войти",exact:true}).click();
   await expect(page).toHaveURL(/\/dashboard$/);
-}
-
-async function payTestInvoice(request: APIRequestContext, org: string, invoice: {id:string; amount:number}) {
-  const payload=JSON.stringify({event_id:randomUUID(),organization_id:org,invoice_id:invoice.id,kind:"capture",currency:"RUB",amount_kopecks:invoice.amount});
-  const signature=createHmac("sha256",Buffer.from(paymentKey!,"hex")).update(payload).digest("hex");
-  const paid=await request.post(paymentAPI+"/api/v1/webhooks/test-agent-payments",{
-    headers:{"Content-Type":"application/json","X-ABA-Payment-Signature":signature},data:payload,
-  });
-  expect(paid.ok(),await paid.text()).toBe(true);
 }
 
 test("flagship onboarding, approval, saved result and password recovery", async ({page,request},testInfo) => {
