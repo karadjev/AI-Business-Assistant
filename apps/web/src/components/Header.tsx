@@ -2,21 +2,32 @@
 
 import Link from "next/link";
 import {usePathname} from "next/navigation";
+import {useRef} from "react";
+import {publicNavigation} from "@/lib/public-site";
 import {BrandMark} from "./BrandMark";
 import {Icon} from "./ProductUI";
 import {ThemeSwitch} from "./ThemeSwitch";
 
-const pages = [["/", "Главная"], ["/#capabilities", "Возможности"], ["/#workflow", "Решения"],
-  ["/dashboard/team#subscription", "Тарифы"], ["/status", "Ресурсы"]];
-
 export function Header() {
   const path = usePathname();
+  const menu = useRef<HTMLDetailsElement>(null);
   if (path.startsWith("/dashboard")) return null;
+
+  const links = publicNavigation.map(([href,label]) =>
+    <Link key={href} prefetch={false} href={href} aria-current={href === path ? "page" : undefined}
+      onClick={()=>{if (menu.current) menu.current.open = false;}}>{label}</Link>);
   return <header className={path === "/" ? "header approved-header" : "header public-header"}>
     <Link prefetch={false} href="/" className="brand"><BrandMark/><span>AI Business Assistant</span></Link>
-    <nav aria-label="Основная навигация">
-      {pages.map(([href,label]) => <Link key={href} prefetch={false} href={href} aria-current={href === path ? "page" : undefined}>{label}</Link>)}
-    </nav>
+    <nav className="public-nav-desktop" aria-label="Основная навигация">{links}</nav>
+    <details className="public-nav-mobile" ref={menu} onKeyDown={event=>{
+      if (event.key === "Escape" && menu.current?.open) {
+        menu.current.open = false;
+        menu.current.querySelector("summary")?.focus();
+      }
+    }}>
+      <summary>Меню <Icon name="chevron"/></summary>
+      <nav aria-label="Основная навигация">{links}</nav>
+    </details>
     <div className="public-header-actions">
       <ThemeSwitch/>
       <Link prefetch={false} className="button secondary" href="/login">Войти</Link>

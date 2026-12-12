@@ -1,10 +1,14 @@
+import {publicMetadata} from "@/lib/public-site";
+import Image from "next/image";
 import Link from "next/link";
 import {Icon, type IconName} from "@/components/ProductUI";
 
+export const metadata=publicMetadata("/", "Главная", "Семь AI-агентов для продаж, поддержки, каталога и управления бизнесом. Изучите возможности и демонстрацию AI Business Assistant.");
+
 const highlights: {id:string; icon:IconName; title:string; copy:string; href:string}[] = [
-  {id:"agents", icon:"robot", title:"AI-агенты", copy:"Команда цифровых сотрудников для вашего бизнеса.", href:"#workflow"},
-  {id:"analytics", icon:"analytics", title:"Аналитика", copy:"Просматривайте результаты и отчёты по работе бизнеса.", href:"/dashboard#activity"},
-  {id:"automation", icon:"bolt", title:"Автоматизация", copy:"Сокращайте рутину и экономьте время.", href:"/dashboard/command"},
+  {id:"agents", icon:"robot", title:"AI-агенты", copy:"Команда цифровых сотрудников для вашего бизнеса.", href:"/features"},
+  {id:"analytics", icon:"analytics", title:"Аналитика", copy:"Просматривайте результаты и отчёты по работе бизнеса.", href:"/features#workflows-title"},
+  {id:"automation", icon:"bolt", title:"Автоматизация", copy:"Сокращайте рутину и экономьте время.", href:"/solutions"},
   {id:"integration", icon:"layers", title:"Интеграции", copy:"Telegram, WhatsApp и Instagram в одном кабинете.", href:"#channels"},
 ];
 
@@ -16,11 +20,12 @@ export default function Home() {
         <h1 id="hero-title">Развивайте бизнес<br/>с <span>искусственным интеллектом</span></h1>
         <p className="hero-description">AI Business Assistant автоматизирует продажи, общение с клиентами,<br className="desktop-break"/> маркетинг, финансы и другие процессы в одном кабинете.</p>
         <div className="hero-actions">
-          <Link prefetch={false} className="button primary" href="/register">Зарегистрироваться <Icon name="arrow"/></Link>
-          <Link prefetch={false} className="button secondary" href="/dashboard/demo"><Icon name="play"/>Посмотреть демо</Link>
+          <Link prefetch={false} className="button primary" href="/dashboard/demo"><Icon name="play"/>Посмотреть демо</Link>
         </div>
       </div>
-      <div className="approved-globe" aria-hidden="true"/>
+      <div className="approved-globe" aria-hidden="true">
+        <Image src="/approved-home-art.webp" width={740} height={512} alt="" unoptimized preload/>
+      </div>
       <div className="approved-highlights" id="capabilities">
         {highlights.map(({id, icon, title, copy, href}) => <Link prefetch={false} className={`approved-highlight highlight-${id}`} href={href} key={id}>
           <span className="approved-feature-icon"><Icon name={icon}/></span>
@@ -37,10 +42,9 @@ export default function Home() {
       <article id="channels" className="panel"><h2>Каналы связи</h2>
         <ul className="approved-channel-list">
           {([["telegram","Telegram"],["whatsapp","WhatsApp"],["instagram","Instagram"]] as const).map(([id,name]) =>
-            <li key={id}><Icon name={id}/><strong>{name}</strong><span>Тестовый режим</span></li>)}
+            <li key={id}><span className="channel-icon"><Icon name={id}/></span><strong>{name}</strong><span>Тестовый режим</span></li>)}
         </ul>
         <p>Рабочее подключение и доступные операции проверяются отдельно для каждой организации.</p>
-        <Link prefetch={false} className="button secondary" href="/dashboard">Личный кабинет <Icon name="arrow"/></Link>
       </article>
     </section>
   </main>;
