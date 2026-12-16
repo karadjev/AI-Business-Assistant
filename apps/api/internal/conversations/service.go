@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/agent"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/agentruntime"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
@@ -209,6 +210,19 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		return nil, e
 	}
 	defer tx.Rollback(ctx)
+	pilot := s.Config.Pilot
+	pilotChannel := ""
+	if pilot != nil && t.ChannelCapability != "" && in.RouteInbound && in.Role == "customer" {
+		// Read the stored channel inside the same tenant-scoped transaction.
+		if e = tx.QueryRow(ctx, `SELECT channel FROM platform.conversations WHERE id=$1 AND organization_id=$2`, id, t.OrganizationID).Scan(&pilotChannel); e != nil {
+			return nil, tenancy.Error(e)
+		}
+		if cfg, ok := pilot.ForChannel(t.OrganizationID, config.PilotAgentID, pilotChannel); ok {
+			s.Config, s.Provider = cfg, agent.NewProvider(cfg)
+		} else {
+			pilotChannel = ""
+		}
+	}
 	if in.Role == "staff" {
 		var closedWindow bool
 		if e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM platform.channel_principals p WHERE p.conversation_id=$1 AND p.window_until<=clock_timestamp())`, id).Scan(&closedWindow); e != nil {
@@ -386,7 +400,8 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	if e = tx.QueryRow(ctx, `SELECT coalesce((SELECT auto_enabled FROM platform.ai_settings WHERE organization_id=$1),true)`, t.OrganizationID).Scan(&autoEnabled); e != nil {
 		return nil, tenancy.Error(e)
 	}
-	if auto && (!autoEnabled || s.Config.LocalBaseURL != "" && !business.Auto) {
+	if auto && (!autoEnabled || s.Config.LocalBaseURL != "" && !business.Auto ||
+		pilotChannel != "" && !agentruntime.CustomerAgentAvailable(t.OrganizationID, business.Model, business.Industry)) {
 		auto = false
 		mode = "human"
 	}
@@ -501,7 +516,22 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		s.Log.Info("agent_cycle_started", "correlation_id", runID, "mode", s.Provider.Mode())
 	}
 	provider := agent.Metered{Provider: s.Provider, Ledger: costcontrol.Service{Pool: s.Pool, Config: s.Config}, Tenant: t, ConversationID: id}
-	outcome, runError := agent.Run(modelCtx, provider, s.Config, history, &runner)
+	var outcome agent.Outcome
+	var runError error
+	if pilotChannel != "" {
+		if _, ok := pilot.ForChannel(t.OrganizationID, config.PilotAgentID, pilotChannel); !ok {
+			runError = errors.New("pilot LLM approval withdrawn")
+		}
+	}
+	if runError == nil {
+		outcome, runError = agent.Run(modelCtx, provider, s.Config, history, &runner)
+	}
+	if pilotChannel != "" {
+		if _, ok := pilot.ForChannel(t.OrganizationID, config.PilotAgentID, pilotChannel); !ok {
+			outcome = agent.Outcome{}
+			runError = errors.New("pilot LLM approval withdrawn")
+		}
+	}
 	elapsed := time.Since(started).Milliseconds()
 	if s.Log != nil {
 		s.Log.Info("agent_cycle_finished", "correlation_id", runID, "mode", s.Provider.Mode(), "local", s.Config.LocalBaseURL != "", "duration_ms", elapsed, "tool_calls", outcome.ToolCalls, "success", runError == nil)
@@ -574,6 +604,13 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	var stillEntitled bool
 	if e = tx.QueryRow(finishCtx, "SELECT platform.agent_customer_reply_allowed($1,$2)", t.OrganizationID, id).Scan(&stillEntitled); e != nil {
 		return nil, tenancy.Error(e)
+	}
+	if pilotChannel != "" {
+		if _, ok := pilot.ForChannel(t.OrganizationID, config.PilotAgentID, pilotChannel); !ok {
+			actualMode, kind = "human", "handoff"
+			reply = "Автоматические ответы приостановлены. Диалог передан сотруднику."
+			outcome.Cards = nil
+		}
 	}
 	if !stillEntitled {
 		actualMode, kind = "human", "handoff"

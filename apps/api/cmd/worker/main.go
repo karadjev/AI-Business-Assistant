@@ -132,6 +132,7 @@ func execute() error {
 			} else if recovered > 0 {
 				log.Info("budget_recovered_unknown", "operations", recovered)
 			}
+			pilotInferencePossible := false
 			for _, ch := range []struct {
 				name string
 				q    channel.Queue
@@ -139,6 +140,9 @@ func execute() error {
 				channelJob, finish := job, func() {}
 				if agentConfig.LocalBaseURL != "" {
 					channelJob, finish = context.WithTimeout(ctx, agentConfig.Timeout+4*time.Second)
+				} else if pilotTimeout := agentConfig.Pilot.ChannelTimeout(ch.name); pilotTimeout > 0 {
+					pilotInferencePossible = true
+					channelJob, finish = context.WithTimeout(ctx, pilotTimeout+4*time.Second)
 				}
 				_, err := ch.q.ProcessOne(channelJob)
 				if err != nil && ctx.Err() == nil {
@@ -149,7 +153,13 @@ func execute() error {
 				}
 				finish()
 			}
-			_, e = service.DeliverOne(job)
+			emailJob, finishEmail := job, func() {}
+			if pilotInferencePossible {
+				// The separate inference deadline must not consume the SMTP budget.
+				emailJob, finishEmail = context.WithTimeout(ctx, 8*time.Second)
+			}
+			_, e = service.DeliverOne(emailJob)
+			finishEmail()
 			cancel()
 			if e != nil && ctx.Err() == nil {
 				log.Warn("email_delivery_unavailable")

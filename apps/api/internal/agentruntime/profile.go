@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/agentfoundation"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/specialists"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/tenancy"
 )
@@ -25,7 +27,11 @@ var industryModels = map[string]string{
 }
 
 func (p BusinessProfile) valid() bool {
-	return p.Model != "" && p.Revision > 0 && (industryModels[p.Industry] == p.Model || (p.Industry == "vehicle_service" && p.Model == "hybrid"))
+	return p.Revision > 0 && validBusinessModel(p.Model, p.Industry)
+}
+
+func validBusinessModel(model, industry string) bool {
+	return model != "" && (industryModels[industry] == model || (industry == "vehicle_service" && model == "hybrid"))
 }
 
 func (p BusinessProfile) catalogAllowed() bool {
@@ -140,4 +146,25 @@ func (a *attempt) loadProfile(ctx context.Context) (BusinessProfile, error) {
 		return BusinessProfile{}, denied()
 	}
 	return p, nil
+}
+
+// CustomerAgentAvailable resolves the existing catalog-support agent for
+// the tenant's stored business profile. Billing and channel grants are separate.
+func CustomerAgentAvailable(org, model, industry string) bool {
+	if !validBusinessModel(model, industry) {
+		return false
+	}
+	regs, err := specialists.Registrations(org, specialists.Dependencies{
+		BusinessModel: model, IndustryProfiles: []string{industry},
+		CatalogProfileApproved: model == "trade" || model == "hybrid", BridgeCostKnown: true,
+	})
+	if err != nil {
+		return false
+	}
+	registry, err := agentfoundation.NewRegistry(regs)
+	if err != nil {
+		return false
+	}
+	selected, ok := registry.Lookup(org, config.PilotAgentID)
+	return ok && selected.Status == agentfoundation.AgentEnabled
 }

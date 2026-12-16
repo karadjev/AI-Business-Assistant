@@ -24,3 +24,12 @@ func TestVehicleServiceMayUseHybridForPartBearingAppointments(t *testing.T) {
 		})
 	}
 }
+
+func TestCustomerAgentAvailableForRetailPilot(t *testing.T) {
+	const org = "f59c4cd5-c9e6-404b-93d5-307648db5a8d"
+	if !CustomerAgentAvailable(org, "trade", "apparel") ||
+		CustomerAgentAvailable(org, "trade", "real_estate") ||
+		CustomerAgentAvailable(org, "service", "vehicle_service") {
+		t.Fatal("unexpected pilot catalog registry decision")
+	}
+}

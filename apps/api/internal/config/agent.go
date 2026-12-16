@@ -1,19 +1,18 @@
 package config
 
 import (
-	"encoding/hex"
 	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/ingush"
 )
 
 type Agent struct {
+	Pilot                                                           *AgentPilot
 	Live                                                            Live
 	Lexicon                                                         *ingush.Lexicon
 	Provider, Model, Key, LocalBaseURL                              string
@@ -49,17 +48,9 @@ func LoadAgent(get func(string) string) (Agent, error) {
 			filepath.Base(c.LocalSocket) != "model.sock" || keyFile == "" {
 			return c, errors.New("authenticated local LLM requires a dedicated Unix socket and key file")
 		}
-		dir, err := os.Lstat(filepath.Dir(c.LocalSocket))
-		if err != nil || !dir.IsDir() || dir.Mode().Perm()&0022 != 0 {
-			return c, errors.New("local LLM socket directory is unavailable or writable by other users")
-		}
-		key, err := os.ReadFile(keyFile)
-		if err != nil {
-			return c, errors.New("local LLM key unavailable")
-		}
-		c.LocalKey = strings.TrimSpace(string(key))
-		if decoded, err := hex.DecodeString(c.LocalKey); err != nil || len(decoded) != 32 {
-			return c, errors.New("local LLM key must contain 32 hexadecimal bytes")
+		c.LocalKey, e = localSocketKey(c.LocalSocket, keyFile)
+		if e != nil {
+			return c, e
 		}
 	}
 	if c.LocalBaseURL != "" {
@@ -121,6 +112,10 @@ func LoadAgent(get func(string) string) (Agent, error) {
 		if err != nil {
 			return c, err
 		}
+	}
+	c.Pilot, e = loadAgentPilot(get, c)
+	if e != nil {
+		return c, e
 	}
 	return c, nil
 }

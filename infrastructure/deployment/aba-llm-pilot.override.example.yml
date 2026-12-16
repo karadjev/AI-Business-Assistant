@@ -1,0 +1,27 @@
+# Merge into a reviewed candidate only. The approval file is initially absent.
+x-llm-pilot-environment: &llm-pilot-environment
+  LLM_PILOT_ORGANIZATION: ${ABA_LLM_PILOT_ORG:?Set one approved organization ID}
+  LLM_PILOT_AGENT: customer
+  LLM_PILOT_CHANNEL: ${ABA_LLM_PILOT_CHANNEL:?Set one reviewed channel}
+  INGUSH_LEXICON_PATH: /run/aba-paydadosh.tsv
+
+x-llm-pilot-mounts: &llm-pilot-mounts
+  - /run/aba-local-llm:/run/aba-local-llm:ro
+  - /etc/aba-llm-admission:/run/aba-llm-admission:ro
+  - ${ABA_LLM_PAYDADOSH_FILE:?Set the approved lexicon path}:/run/aba-paydadosh.tsv:ro
+
+services:
+  api:
+    environment: *llm-pilot-environment
+    volumes: *llm-pilot-mounts
+    group_add: ["${ABA_LLM_SOCKET_GID:?Set the existing aba-llm group GID}"]
+    secrets: [llm_pilot_key]
+  worker:
+    environment: *llm-pilot-environment
+    volumes: *llm-pilot-mounts
+    group_add: ["${ABA_LLM_SOCKET_GID:?Set the existing aba-llm group GID}"]
+    secrets: [llm_pilot_key]
+
+secrets:
+  llm_pilot_key:
+    file: ${ABA_LLM_PILOT_KEY_FILE:?Set the private app-readable copy of the inference key}
