@@ -90,7 +90,7 @@ func (s Service) Get(ctx context.Context, t catalog.Tenant, id string) (json.Raw
 	if !organizations.ValidID(id) {
 		return nil, tenancy.Failure(404, "NOT_FOUND", "Диалог не найден")
 	}
-	tx, e := s.begin(ctx, t)
+	tx, e := tenancy.BeginConversation(ctx, s.Pool, t)
 	if e != nil {
 		return nil, e
 	}
@@ -108,7 +108,7 @@ func (s Service) ListChannel(ctx context.Context, t catalog.Tenant, page int, ch
 	if page < 1 || page > 10000 {
 		return nil, tenancy.Failure(422, "VALIDATION_ERROR", "Некорректная страница")
 	}
-	tx, e := s.begin(ctx, t)
+	tx, e := tenancy.BeginConversation(ctx, s.Pool, t)
 	if e != nil {
 		return nil, e
 	}
@@ -140,7 +140,7 @@ func (s Service) Control(ctx context.Context, t catalog.Tenant, id, mode string,
 	if !organizations.ValidID(id) || (mode != "human" && mode != "agent" && mode != "delete") {
 		return nil, tenancy.Failure(422, "VALIDATION_ERROR", "Некорректная команда")
 	}
-	tx, e := s.begin(ctx, t)
+	tx, e := tenancy.BeginConversation(ctx, s.Pool, t)
 	if e != nil {
 		return nil, e
 	}
@@ -162,6 +162,13 @@ func (s Service) Control(ctx context.Context, t catalog.Tenant, id, mode string,
 		kind = "resumed"
 	}
 	if mode == "delete" {
+		var isTest bool
+		if e = tx.QueryRow(ctx, "SELECT is_test FROM platform.conversations WHERE id=$1", id).Scan(&isTest); e != nil {
+			return nil, tenancy.Error(e)
+		}
+		if !isTest {
+			return nil, tenancy.Failure(403, "TEST_ORGANIZATION_REQUIRED", "Удаление через тестовый сценарий запрещено")
+		}
 		kind = "deleted"
 		mode = "human"
 		_, e = tx.Exec(ctx, `UPDATE platform.messages SET content='',data='{}',request_hash=NULL WHERE conversation_id=$1`, id)
@@ -205,7 +212,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	if !organizations.ValidID(id) || !organizations.ValidID(in.IdempotencyKey) || (in.Role != "customer" && in.Role != "staff") || len([]rune(in.Text)) < 1 || len([]rune(in.Text)) > 2000 || strings.ContainsRune(in.Text, 0) {
 		return nil, tenancy.Failure(422, "VALIDATION_ERROR", "Сообщение 1–2000 символов, корректный ключ и роль")
 	}
-	tx, e := s.begin(ctx, t)
+	tx, e := tenancy.BeginConversation(ctx, s.Pool, t)
 	if e != nil {
 		return nil, e
 	}
@@ -253,7 +260,8 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	var expiry time.Time
 	var count int
 	var lease *time.Time
-	e = tx.QueryRow(ctx, `SELECT control_mode,status,version,expires_at,message_count,lease_until FROM platform.conversations WHERE id=$1 FOR UPDATE`, id).Scan(&mode, &status, &version, &expiry, &count, &lease)
+	var pilotConversation bool
+	e = tx.QueryRow(ctx, `SELECT control_mode,status,version,expires_at,message_count,lease_until,NOT is_test FROM platform.conversations WHERE id=$1 FOR UPDATE`, id).Scan(&mode, &status, &version, &expiry, &count, &lease, &pilotConversation)
 	if e != nil {
 		return nil, tenancy.Error(e)
 	}
@@ -297,7 +305,8 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	if status != "open" || !expiry.After(time.Now()) {
 		return nil, tenancy.Failure(409, "CONVERSATION_CLOSED", "Диалог закрыт или срок хранения истёк")
 	}
-	explicitHandoff := mode == "agent" && in.Role == "customer" && agent.ExplicitStaffRequest(in.Text)
+	explicitHandoff := mode == "agent" && in.Role == "customer" &&
+		(agent.ExplicitStaffRequest(in.Text) || pilotConversation && pilotChannel == "")
 	if lease != nil && lease.After(time.Now()) && mode == "agent" && !explicitHandoff {
 		return nil, tenancy.Failure(409, "CONVERSATION_BUSY", "Предыдущее сообщение ещё обрабатывается")
 	}
@@ -374,9 +383,8 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 				if e = event(ctx, tx, t, id, "handoff"); e != nil {
 					return nil, e
 				}
-			} else if business.Answer != nil && !language.Uncertain && pilotChannel == "" {
+			} else if business.Answer != nil && !language.Uncertain && (!pilotConversation || pilotChannel != "") {
 				// An exact approved match needs no model call or token reservation.
-				// Keep the separately gated pilot on its existing admission path.
 				reply := *business.Answer
 				if s.Provider.Mode() == "mock" {
 					reply = "[MOCK — тестовый сценарий] " + reply
@@ -406,6 +414,11 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		pilotChannel != "" && !agentruntime.CustomerAgentAvailable(t.OrganizationID, business.Model, business.Industry)) {
 		auto = false
 		mode = "human"
+		if pilotConversation {
+			if e = event(ctx, tx, t, id, "handoff"); e != nil {
+				return nil, e
+			}
+		}
 	}
 	reservation := 2 * (s.Config.InputTokens + s.Config.OutputTokens)
 	budgetOK := true
@@ -438,6 +451,11 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	}
 	version++
 	if !budgetOK {
+		if pilotConversation {
+			if e = event(ctx, tx, t, id, "handoff"); e != nil {
+				return nil, e
+			}
+		}
 		if e = event(ctx, tx, t, id, "limit"); e != nil {
 			return nil, e
 		}
@@ -542,7 +560,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	// Independent bounded finalization permits safe handoff even if caller cancelled.
 	finishCtx, finishCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer finishCancel()
-	tx, e = s.begin(finishCtx, t)
+	tx, e = tenancy.BeginConversation(finishCtx, s.Pool, t)
 	if e != nil {
 		return nil, e
 	}
@@ -626,6 +644,11 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 	_, e = tx.Exec(finishCtx, `UPDATE platform.conversations SET control_mode=$2,in_flight=NULL,lease_until=NULL,version=version+1,updated_at=now() WHERE id=$1`, id, actualMode)
 	if e != nil {
 		return nil, tenancy.Error(e)
+	}
+	if pilotConversation && actualMode == "human" && kind != "handoff" {
+		if e = event(finishCtx, tx, t, id, "handoff"); e != nil {
+			return nil, e
+		}
 	}
 	if kind != "" {
 		if e = event(finishCtx, tx, t, id, kind); e != nil {

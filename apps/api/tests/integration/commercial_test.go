@@ -52,7 +52,7 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 	if err != nil || !safe {
 		t.Fatal("fresh isolated database required")
 	}
-	for _, op := range []string{"up", "down", "up"} {
+	for _, op := range []string{"up", "down", "down", "up"} {
 		if err = migrate.Run(ctx, dsn, op); err != nil {
 			t.Fatal(op, err)
 		}
@@ -515,6 +515,102 @@ ABA-CSV,Синтетический товар,2990,RUB,2
 	if worked, err := organizations.PollTestPayment(ctx, database.Pool, capability); err != nil || worked {
 		t.Fatalf("auto-renew duplicated pending invoice: %t %v", worked, err)
 	}
+	t.Run("full-business-plan-transition", func(t *testing.T) {
+		tenant := seedStage23Owner(t, database, admin, ctx, identity, 841)
+		fullOrg := tenant.tenant.OrganizationID
+		do := func(method, path string, payload body) result {
+			return requestFor(tenant, fullOrg, method, path, payload)
+		}
+		expect(do("POST", "/agent-marketplace", body{"product_codes": []string{"FULL_BUSINESS"}}), 200, `"monthly_total_kopecks":1800000`)
+		expect(do("POST", "/agent-marketplace", body{"product_codes": []string{"FULL_BUSINESS", "FINANCE"}}), 422, "VALIDATION_ERROR")
+		expect(do("POST", "/agent-billing", body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"FULL_BUSINESS", "FINANCE"}}), 422, "INVALID_BILLING_REQUEST")
+		makeInvoice := func(code string, amount int) (string, body) {
+			t.Helper()
+			cmd := body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{code}}
+			bill := do("POST", "/agent-billing", cmd)
+			expect(bill, 200, "pending")
+			var value struct {
+				Invoices []struct {
+					ID     string
+					Amount int
+				}
+			}
+			if err := json.Unmarshal([]byte(bill.text), &value); err != nil || len(value.Invoices) != 1 || value.Invoices[0].Amount != amount {
+				t.Fatalf("invalid invoice: %s (%v)", bill.text, err)
+			}
+			return value.Invoices[0].ID, cmd
+		}
+		capture := func(id string, amount int) body {
+			t.Helper()
+			payment := body{"event_id": auth.UUID(), "kind": "capture", "organization_id": fullOrg, "invoice_id": id, "currency": "RUB", "amount_kopecks": amount}
+			expect(callback(payment, true), 200, `"applied":true`)
+			return payment
+		}
+		checkAgents := func(count int) {
+			t.Helper()
+			var allowed int
+			err := admin.QueryRow(ctx, `SELECT count(*) FROM platform.agent_billing_prices p WHERE p.product_code<>'FULL_BUSINESS' AND platform.agent_billing_allowed($1,p.agent_id,NULL,clock_timestamp())`, fullOrg).Scan(&allowed)
+			if err != nil || allowed != count {
+				t.Fatalf("allowed agents=%d want %d: %v", allowed, count, err)
+			}
+		}
+		expire := func(id string) {
+			t.Helper()
+			if _, err := admin.Exec(ctx, `UPDATE platform.agent_invoice_lines SET starts_at=statement_timestamp()-interval '2 days',ends_at=statement_timestamp()-interval '1 day' WHERE invoice_id=$1`, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+		individual, _ := makeInvoice("FINANCE", 299000)
+		capture(individual, 299000)
+		checkAgents(1)
+		expect(do("POST", "/agent-billing", body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"FULL_BUSINESS"}}), 409, "ACTIVE_BILLING_TERM")
+		expire(individual)
+		full, sameRequest := makeInvoice("FULL_BUSINESS", 1800000)
+		expect(do("POST", "/agent-billing", sameRequest), 200, full)
+		checkAgents(0)
+		payment := capture(full, 1800000)
+		expect(callback(payment, true), 200, `"applied":false`)
+		payment["event_id"] = auth.UUID()
+		expect(callback(payment, true), 422, "INVALID_BILLING_REQUEST")
+		checkAgents(7)
+		queued := do("POST", "/agent-tasks", body{"agent_id": "finance", "action": "read", "idempotency_key": auth.UUID()})
+		expect(queued, 202, "id")
+		var parent string
+		if err := admin.QueryRow(ctx, `SELECT id FROM platform.agent_tasks WHERE organization_id=$1 AND agent_id='finance'`, fullOrg).Scan(&parent); err != nil {
+			t.Fatal(err)
+		}
+		var allowed bool
+		if err := admin.QueryRow(ctx, `SELECT platform.agent_billing_allowed($1,'analytics',$2,clock_timestamp())`, fullOrg, parent).Scan(&allowed); err != nil || !allowed {
+			t.Fatalf("full plan delegation denied: %v", err)
+		}
+		expect(do("GET", "/agent-billing", nil), 200, `"access_model":"full_business"`)
+		var lines int
+		if err := admin.QueryRow(ctx, `SELECT count(*) FROM platform.agent_invoice_lines WHERE invoice_id=$1 AND product_code='FULL_BUSINESS' AND ends_at=((starts_at AT TIME ZONE 'UTC')+interval '1 month') AT TIME ZONE 'UTC'`, full).Scan(&lines); err != nil || lines != 1 {
+			t.Fatalf("full plan must have one term: %d %v", lines, err)
+		}
+		expect(do("POST", "/agent-billing", body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"SALES"}}), 409, "ACTIVE_BILLING_TERM")
+		expire(full)
+		checkAgents(0)
+		individual, _ = makeInvoice("SALES", 299000)
+		capture(individual, 299000)
+		checkAgents(1)
+		expect(do("POST", "/agent-tasks", body{"agent_id": "finance", "action": "read", "idempotency_key": auth.UUID()}), 403, "AGENT_ENTITLEMENT_REQUIRED")
+		if err := admin.QueryRow(ctx, `SELECT platform.agent_billing_allowed($1,'sales',$2,clock_timestamp())`, fullOrg, parent).Scan(&allowed); err != nil || allowed {
+			t.Fatalf("unpaid ancestor admitted: %v", err)
+		}
+		expect(do("GET", "/agent-billing", nil), 200, full)
+		expect(requestFor(foreign, fullOrg, "GET", "/agent-billing", nil), 403, "FORBIDDEN")
+		var renew []string
+		if err := admin.QueryRow(ctx, `SELECT platform.agent_renewal_products($1,clock_timestamp()+interval '2 months')`, fullOrg).Scan(&renew); err != nil || !slices.Equal(renew, []string{"SALES"}) {
+			t.Fatalf("previous plan resurrected: %v %v", renew, err)
+		}
+	})
+	t.Run("scoped-telegram-pilot", func(t *testing.T) {
+		checkABA026Pilot(t, ctx, database, admin, identity, owner, foreign)
+		if err := migrate.Run(ctx, dsn, "down"); err == nil {
+			t.Fatal("rollback must preserve pilot history")
+		}
+	})
 	if _, err := admin.Exec(ctx, "ALTER TABLE platform.agent_invoices DISABLE ROW LEVEL SECURITY"); err != nil {
 		t.Fatal(err)
 	}

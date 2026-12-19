@@ -61,7 +61,7 @@ func (s Service) InboxDetail(ctx context.Context, t catalog.Tenant, id string) (
 	if !organizations.ValidID(id) {
 		return nil, auth.Failure(404, "NOT_FOUND", "Диалог не найден")
 	}
-	tx, err := s.begin(ctx, t)
+	tx, err := tenancy.BeginConversation(ctx, s.Pool, t)
 	if err != nil {
 		return nil, err
 	}

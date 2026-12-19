@@ -13810,7 +13810,7 @@
                     "maxItems": 7,
                     "uniqueItems": true,
                     "items": {
-                      "$ref": "#/components/schemas/AgentMarketplaceProductCode"
+                      "$ref": "#/components/schemas/AgentBillingProductCode"
                     }
                   }
                 }
@@ -18469,6 +18469,12 @@
           "BUSINESS_MANAGER"
         ]
       },
+      "AgentBillingProductCode": {
+        "oneOf": [
+          {"$ref": "#/components/schemas/AgentMarketplaceProductCode"},
+          {"type": "string", "enum": ["FULL_BUSINESS"]}
+        ]
+      },
       "AgentMarketplaceProduct": {
         "type": "object",
         "required": [
@@ -18503,6 +18509,14 @@
               "RUB"
             ]
           },
+          "full_business": {
+            "type": "object",
+            "required": ["code", "monthly_price_kopecks"],
+            "properties": {
+              "code": {"type": "string", "enum": ["FULL_BUSINESS"]},
+              "monthly_price_kopecks": {"type": "integer", "format": "int64", "minimum": 1}
+            }
+          },
           "products": {
             "type": "array",
             "maxItems": 7,
@@ -18533,6 +18547,7 @@
               "$ref": "#/components/schemas/AgentMarketplaceProduct"
             }
           },
+          "plan_code": {"type": "string", "enum": ["INDIVIDUAL", "FULL_BUSINESS"]},
           "monthly_total_kopecks": {
             "type": "integer",
             "format": "int64",
@@ -18563,7 +18578,7 @@
             "maxItems": 7,
             "uniqueItems": true,
             "items": {
-              "$ref": "#/components/schemas/AgentMarketplaceProductCode"
+              "$ref": "#/components/schemas/AgentBillingProductCode"
             }
           },
           "auto_renew": {
@@ -18593,7 +18608,7 @@
         "properties": {
           "access_model": {
             "type": "string",
-            "enum": ["individual", "legacy", "synthetic", "unavailable"]
+            "enum": ["individual", "full_business", "legacy", "synthetic", "unavailable"]
           },
           "test_checkout": {
             "type": "boolean"
@@ -18672,7 +18687,7 @@
               ],
               "properties": {
                 "product_code": {
-                  "$ref": "#/components/schemas/AgentMarketplaceProductCode"
+                  "$ref": "#/components/schemas/AgentBillingProductCode"
                 },
                 "price_version": {
                   "type": "integer"

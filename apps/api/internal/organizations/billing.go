@@ -99,6 +99,8 @@ func billingError(err error) error {
 		switch pgErr.Code {
 		case "22023":
 			return billingInvalid()
+		case "P4L02":
+			return auth.Failure(409, "ACTIVE_BILLING_TERM", "Сменить тариф можно после окончания оплаченного периода")
 		case "23505":
 			return auth.Failure(409, "BILLING_CONFLICT", "Есть неоплаченный счёт или ключ уже использован для другой операции")
 		}

@@ -4,17 +4,18 @@ import {useRef,useState,type FormEvent} from "react";
 import {csrf} from "./IdentityForm";
 
 type Product = {agent_id:string;code:string;monthly_price_kopecks:number};
-export type Marketplace = {currency:string;products:Product[]};
+export type Marketplace = {currency:string;products:Product[];full_business?:{code:string;monthly_price_kopecks:number}};
 type Invoice = {
   id:string; amount:number; refunded:number; status:"pending"|"paid"|"partially_refunded"|"refunded";
   created_at:string; lines:{product_code:string; ends_at:string|null}[];
 };
-type Billing = {test_checkout:boolean; access_model:"individual"|"legacy"|"synthetic"|"unavailable"; auto_renew:boolean; active_products:string[]; invoices:Invoice[]};
+type Billing = {test_checkout:boolean; access_model:"full_business"|"individual"|"legacy"|"synthetic"|"unavailable"; auto_renew:boolean; active_products:string[]; invoices:Invoice[]};
 const invoiceStatus = {
   pending:"Ожидает тестового платежа", paid:"Оплачен", partially_refunded:"Частичный возврат", refunded:"Возвращён",
 };
 const names:Record<string,string> = {
   CUSTOMER_SUPPORT:"Поддержка клиентов",
+  FULL_BUSINESS:"Полный бизнес",
   SALES:"Продажи",
   INVENTORY:"Товары и остатки",
   MARKETING:"Маркетинг",
@@ -26,6 +27,7 @@ const names:Record<string,string> = {
 export function AgentMarketplace({org,marketplace,billing}:{org:string;marketplace:Marketplace;billing:Billing|null}) {
   const [history,setHistory] = useState(billing);
   const retry = useRef<{selection:string;key:string}|null>(null);
+  const [fullBusiness,setFullBusiness] = useState(false);
   const [total,setTotal] = useState<number|null>(null);
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
@@ -59,7 +61,9 @@ export function AgentMarketplace({org,marketplace,billing}:{org:string;marketpla
 
   async function quote(event:FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const product_codes = new FormData(event.currentTarget).getAll("agent").map(String);
+    const product_codes = fullBusiness && marketplace.full_business
+      ? [marketplace.full_business.code]
+      : new FormData(event.currentTarget).getAll("agent").map(String);
     if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value")==="invoice") {
       if (!product_codes.length) {
         setError("Выберите хотя бы одного агента.");
@@ -92,15 +96,21 @@ export function AgentMarketplace({org,marketplace,billing}:{org:string;marketpla
 
   return <section className="panel commercial-panel" aria-labelledby="marketplace-heading">
     <h2 id="marketplace-heading">Маркетплейс AI-агентов</h2>
+    {history?.access_model==="full_business"&&<p>Полный бизнес · все семь агентов</p>}
     {history?.access_model==="legacy"&&<p>Доступ предоставлен по действующему плану организации.</p>}
     {history?.access_model==="synthetic"&&<p>В тестовой организации действует демонстрационный доступ.</p>}
     {history?.test_checkout===false&&<p>Можно рассчитать стоимость выбранных агентов. Оплата пока недоступна.</p>}
     {history&&<p>Доступны сейчас {history.active_products.map(code=>names[code]??code).join(", ")||"нет активных индивидуальных подписок"}</p>}
     <form onSubmit={quote} onChange={()=>{setTotal(null);setError("");}}>
       <fieldset disabled={busy}>
-        <legend>Выберите агентов для расчёта</legend>
+        <legend>Выберите подписку</legend>
+        {marketplace.full_business&&<label>
+          <input type="checkbox" checked={fullBusiness} onChange={event=>setFullBusiness(event.target.checked)}/>
+          {" "}Полный бизнес · все семь агентов · {money.format(marketplace.full_business.monthly_price_kopecks/100)} в месяц
+        </label>}
+        {history?.test_checkout&&marketplace.full_business&&<p>Смена тарифа доступна после окончания оплаченного периода. Если включено автопродление, отключите его заранее.</p>}
         {marketplace.products.map(product=><div key={product.agent_id}>
-          <label><input type="checkbox" name="agent" value={product.code}/> {names[product.code]??product.code}
+          <label><input type="checkbox" disabled={fullBusiness} name="agent" value={product.code}/> {names[product.code]??product.code}
             {" · "}{money.format(product.monthly_price_kopecks/100)} в месяц</label>
           {history?.active_products.includes(product.code)&&<span> · Активен</span>}
         </div>)}

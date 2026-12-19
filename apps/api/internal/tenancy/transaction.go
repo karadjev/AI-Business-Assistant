@@ -35,6 +35,15 @@ func Error(e error) error {
 
 // Begin installs only transaction-local context derived from an authenticated session.
 func Begin(ctx context.Context, pool *pgxpool.Pool, t catalog.Tenant, staff, test bool) (pgx.Tx, error) {
+	return begin(ctx, pool, t, staff, test, false)
+}
+
+// BeginConversation grants the restricted pilot principal only to conversation services.
+func BeginConversation(ctx context.Context, pool *pgxpool.Pool, t catalog.Tenant) (pgx.Tx, error) {
+	return begin(ctx, pool, t, true, false, true)
+}
+
+func begin(ctx context.Context, pool *pgxpool.Pool, t catalog.Tenant, staff, test, pilot bool) (pgx.Tx, error) {
 	if !organizations.ValidID(t.OrganizationID) {
 		return nil, Failure(404, "NOT_FOUND", "Организация не найдена")
 	}
@@ -55,6 +64,9 @@ func Begin(ctx context.Context, pool *pgxpool.Pool, t catalog.Tenant, staff, tes
 		var ok bool
 		if e == nil {
 			e = tx.QueryRow(ctx, `SELECT `+scope+`($1,NULL)`, t.OrganizationID).Scan(&ok)
+		}
+		if e == nil && !ok && pilot && setting == "app.telegram_cap" {
+			e = tx.QueryRow(ctx, "SELECT platform.pilot_telegram_scope($1,NULL)", t.OrganizationID).Scan(&ok)
 		}
 		if e != nil || !ok {
 			return rollback(Failure(404, "NOT_FOUND", "Channel scope unavailable"))

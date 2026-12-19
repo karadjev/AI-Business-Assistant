@@ -1,6 +1,15 @@
 package specialists
 
-const agentPriceKopecks int64 = 299000
+const (
+	agentPriceKopecks        int64 = 299000
+	fullBusinessCode               = "FULL_BUSINESS"
+	fullBusinessPriceKopecks int64 = 1800000
+)
+
+type AgentPlan struct {
+	Code                string `json:"code"`
+	MonthlyPriceKopecks int64  `json:"monthly_price_kopecks"`
+}
 
 type Product struct {
 	AgentID             string `json:"agent_id"`
@@ -9,13 +18,15 @@ type Product struct {
 }
 
 type Marketplace struct {
-	Currency string    `json:"currency"`
-	Products []Product `json:"products"`
+	Currency     string    `json:"currency"`
+	Products     []Product `json:"products"`
+	FullBusiness AgentPlan `json:"full_business"`
 }
 
 type Quote struct {
 	Currency            string    `json:"currency"`
 	Products            []Product `json:"products"`
+	PlanCode            string    `json:"plan_code"`
 	MonthlyTotalKopecks int64     `json:"monthly_total_kopecks"`
 }
 
@@ -29,7 +40,7 @@ func AgentMarketplace() Marketplace {
 	for _, agentID := range ids {
 		products = append(products, Product{agentID, codes[agentID], agentPriceKopecks})
 	}
-	return Marketplace{Currency: "RUB", Products: products}
+	return Marketplace{Currency: "RUB", Products: products, FullBusiness: AgentPlan{fullBusinessCode, fullBusinessPriceKopecks}}
 }
 
 func AgentQuote(codes []string) (Quote, bool) {
@@ -37,12 +48,16 @@ func AgentQuote(codes []string) (Quote, bool) {
 	if codes == nil || len(codes) > len(catalog.Products) {
 		return Quote{}, false
 	}
+	if len(codes) == 1 && codes[0] == catalog.FullBusiness.Code {
+		return Quote{Currency: catalog.Currency, PlanCode: fullBusinessCode, Products: []Product{},
+			MonthlyTotalKopecks: catalog.FullBusiness.MonthlyPriceKopecks}, true
+	}
 	selected := make(map[string]bool, len(codes))
 	for _, code := range codes {
 		selected[code] = true
 	}
 
-	quote := Quote{Currency: catalog.Currency, Products: make([]Product, 0, len(codes))}
+	quote := Quote{Currency: catalog.Currency, PlanCode: "INDIVIDUAL", Products: make([]Product, 0, len(codes))}
 	for _, product := range catalog.Products {
 		if selected[product.Code] {
 			quote.Products = append(quote.Products, product)
