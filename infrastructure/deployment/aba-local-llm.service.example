@@ -19,7 +19,8 @@ ExecStartPre=/usr/bin/touch /run/aba-local-llm/inference.lock
 ExecStartPre=/usr/bin/chmod 0440 /run/aba-local-llm/inference.lock
 ExecStartPre=/usr/bin/rm -f /run/aba-local-llm/model.sock
 ExecStart=:/bin/sh -eu -c 'root=/opt/avero-llm-qwen3-1.7b; read -r bin < /etc/aba-local-llm/runtime.path; case "$bin" in "$root"/runtime*/llama-b12897/llama-server) ;; *) exit 1 ;; esac; export LD_LIBRARY_PATH="$(dirname "$bin")"; exec "$bin" --model "$root/Qwen3-1.7B-Q8_0.gguf" --alias qwen3-1.7b-q8-0 --host /run/aba-local-llm/model.sock --api-key-file "$CREDENTIALS_DIRECTORY/inference-key" --n-gpu-layers 0 --threads 2 --threads-batch 2 --parallel 1 --ctx-size 2048 --jinja --reasoning off --cache-ram 0 --no-context-shift --no-ui --no-slots --timeout 25'
-ExecStartPost=/usr/bin/curl --noproxy * --unix-socket /run/aba-local-llm/model.sock --retry 8 --retry-connrefused --retry-delay 2 --max-time 3 --fail --silent --show-error http://localhost/health
+# Type=exec confirms the process exec, while model loading and socket setup continue.
+ExecStartPost=:/usr/bin/timeout 38 /bin/sh -eu -c 'while :; do if [ -S /run/aba-local-llm/model.sock ] && status=$(/usr/bin/curl --noproxy "*" --unix-socket /run/aba-local-llm/model.sock --max-time 2 --silent --output /dev/null --write-out "%%{http_code}" http://localhost/health) && [ "$status" = 200 ]; then exit 0; fi; sleep 1; done'
 CPUQuota=200%
 CPUWeight=50
 MemoryHigh=3584M

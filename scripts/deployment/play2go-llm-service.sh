@@ -7,7 +7,8 @@ unit=aba-local-llm.service
 root=/opt/avero-llm-qwen3-1.7b
 installed=/etc/systemd/system/$unit
 socket=/run/aba-local-llm/model.sock
-unit_sha=9b993ffc8895f2858fd971f5421d28b01ee7834bb76854d1eb1d45f45a33c206
+unit_sha=bbd16910dd9a4841138b6c254f2b7dcb548b7734292509db0dc2ca104c9ef5bb
+previous_unit_sha=9b993ffc8895f2858fd971f5421d28b01ee7834bb76854d1eb1d45f45a33c206
 weights_sha=061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a
 release_guard=/srv/aba/staging/active_release.py
 action=${1:-}
@@ -49,10 +50,18 @@ if [[ $action != check ]]; then
   grep -Eq '^[a-fA-F0-9]{64}$' "$root/api.key"
   systemd-analyze verify "$source_unit"
   awk '/^MemAvailable:/ {found=1; if ($2<6291456) exit 1} END {if(!found) exit 1}' /proc/meminfo
-  if [[ -e $installed ]]; then
-    [[ ! -L $installed ]] && cmp -s "$source_unit" "$installed"
+  had_unit=false
+  fragment=$(systemctl show "$unit" -p FragmentPath --value)
+  if [[ -e $installed || -L $installed ]]; then
+    [[ -f $installed && ! -L $installed && $(stat -c '%u:%a' "$installed") == 0:644 ]]
+    [[ $fragment == "$installed" ]]
+    installed_sha=$(sha256sum "$installed" | cut -d' ' -f1)
+    [[ $installed_sha == "$unit_sha" || $installed_sha == "$previous_unit_sha" ]]
+    [[ $(systemctl show "$unit" -p ActiveState --value) == inactive ]]
+    [[ $(systemctl show "$unit" -p UnitFileState --value) == disabled ]]
+    had_unit=true
   else
-    [[ -z $(systemctl show "$unit" -p FragmentPath --value) ]]
+    [[ -z $fragment ]]
   fi
   baseline
   if [[ $action == preflight ]]; then
@@ -60,13 +69,44 @@ if [[ $action != check ]]; then
     exit
   fi
   [[ ${3:-} == owner-go ]] || { printf '%s\n' 'Owner GO required' >&2; exit 1; }
-  [[ ! -e $installed ]] && install -o root -g root -m 0644 "$source_unit" "$installed"
+  # Preserve only the known inactive unit. Replace atomically and restore it
+  # on any failure, including a failed daemon-reload or operator interruption.
+  work=$(mktemp -d /etc/systemd/system/.aba-local-llm.XXXXXX)
+  rollback() {
+    local status=$?
+    trap - EXIT INT TERM
+    if (( status != 0 )); then
+      systemctl status "$unit" --no-pager --lines=0 >&2 || true
+      if systemctl disable --now "$unit"; then
+        if $had_unit; then
+          mv -Tf -- "$work/previous" "$installed" || status=1
+        else
+          rm -f -- "$installed" || status=1
+        fi
+        systemctl daemon-reload || status=1
+      else
+        printf 'FAIL automatic stop. Backup retained at %s\n' "$work" >&2
+        exit 1
+      fi
+      python3 "$release_guard" check || status=1
+    fi
+    if [[ -e $work/previous && $status != 0 ]]; then
+      printf 'Previous unit retained at %s/previous\n' "$work" >&2
+    else
+      rm -f -- "$work/previous" "$work/candidate"
+      rmdir -- "$work"
+    fi
+    exit "$status"
+  }
+  if $had_unit; then cp -p -- "$installed" "$work/previous"; fi
+  install -o root -g root -m 0644 "$source_unit" "$work/candidate"
+  trap rollback EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  mv -Tf -- "$work/candidate" "$installed"
   systemctl daemon-reload
-  if ! systemctl enable --now "$unit" || ! bash "$0" check; then
-    systemctl disable --now "$unit"
-    python3 "$release_guard" check
-    exit 1
-  fi
+  systemctl enable --now "$unit"
+  bash "$0" check
   exit
 fi
 systemctl is-active --quiet "$unit"
