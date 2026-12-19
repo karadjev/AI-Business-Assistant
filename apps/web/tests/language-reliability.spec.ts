@@ -137,6 +137,14 @@ test("real local FAQ inference through Playground and both mock transports", asy
   await post(messageRoute,{role:"staff",text:"SYNTHETIC: сотрудник принял обращение.",idempotency_key:randomUUID()});
   expect(await inboxTask(chatID!)).toMatchObject({id:internalTask.id,status:"answered"});
 
+  await page.goto(`/dashboard/ai-playground?org=${fixture.org}`);
+  await page.getByRole("button",{name:"Новый тестовый диалог"}).click();
+  await expect(page).toHaveURL(/[?&]chat=[0-9a-f-]{36}$/);
+  const exactID = new URL(page.url()).searchParams.get("chat");
+  const exact = await post(`/conversations/${exactID}/messages`,{text:question,idempotency_key:randomUUID()});
+  expect(exact.messages.at(-1)).toMatchObject({role:"assistant",content:answer,data:{knowledge_entry_id:draft.id}});
+  expect(exact.messages.at(-1).data.local).toBeUndefined();
+
   await post("/inbox",{});
   await page.goto(`/dashboard/ai-playground?org=${fixture.org}`);
   await page.getByRole("button",{name:"Новый тестовый диалог"}).click();

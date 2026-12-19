@@ -127,7 +127,7 @@ func message(ctx context.Context, tx pgx.Tx, t catalog.Tenant, id, role, text, k
 	if data == nil {
 		raw = []byte(`{}`)
 	}
-	_, e := tx.Exec(ctx, `INSERT INTO platform.messages(id,organization_id,conversation_id,role,content,data,client_key,request_hash,actor_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $4='staff' THEN $9::uuid ELSE NULL END)`, auth.UUID(), t.OrganizationID, id, role, text, raw, key, hash, actor(t))
+	_, e := tx.Exec(ctx, `INSERT INTO platform.messages(id,organization_id,conversation_id,role,content,data,client_key,request_hash,actor_id,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $4='staff' THEN $9::uuid ELSE NULL END,clock_timestamp())`, auth.UUID(), t.OrganizationID, id, role, text, raw, key, hash, actor(t))
 	if e != nil {
 		return tenancy.Error(e)
 	}
@@ -374,7 +374,9 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 				if e = event(ctx, tx, t, id, "handoff"); e != nil {
 					return nil, e
 				}
-			} else if s.Config.LocalBaseURL == "" {
+			} else if business.Answer != nil && !language.Uncertain && pilotChannel == "" {
+				// An exact approved match needs no model call or token reservation.
+				// Keep the separately gated pilot on its existing admission path.
 				reply := *business.Answer
 				if s.Provider.Mode() == "mock" {
 					reply = "[MOCK — тестовый сценарий] " + reply
