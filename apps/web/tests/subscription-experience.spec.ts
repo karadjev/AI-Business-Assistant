@@ -25,7 +25,13 @@ test("public pricing, saved selection, and signed test payment",async({page,requ
   await page.getByRole("radio",{name:/Полный бизнес/}).check();
   await expect(total).toContainText(/18\s000/);
   await expect(page.getByText(/Онлайн-оплата пока недоступна/)).toBeVisible();
+  await page.getByRole("button",{name:/Тема: как в системе/}).click();
+  await page.getByRole("button",{name:/Тема: светлая/}).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme","dark");
   await page.screenshot({path:testInfo.outputPath("pricing-desktop.png"),fullPage:true,animations:"disabled"});
+  await page.setViewportSize({width:768,height:1024});
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(768);
+  await expect(total).toContainText(/18\s000/);
   await page.evaluate(()=>localStorage.setItem("aba-theme","light"));
   await page.setViewportSize({width:390,height:844});
   await page.reload();
@@ -43,20 +49,36 @@ test("public pricing, saved selection, and signed test payment",async({page,requ
   await expect(page.getByRole("radio",{name:/Полный бизнес/})).toBeChecked();
   const review = page.getByRole("button",{name:"Проверить и оформить тестовый счёт"});
   await page.getByRole("radio",{name:/Индивидуальная/}).check();
+  await expect(total).toContainText(/20\s930/);
   for(const box of await page.getByRole("group",{name:"AI-агенты"}).getByRole("checkbox").all()) await box.uncheck();
   await expect(review).toBeDisabled();
   await page.getByRole("radio",{name:/Полный бизнес/}).check();
   await review.click();
   await page.getByRole("button",{name:"Отменить оформление"}).click();
   await expect(page.getByText("Оформление отменено. Счёт не создан.")).toBeVisible();
-  const billingPath = `/api/v1/organizations/${fixture.org}/agent-billing`;
+  const orgAPI = `/api/v1/organizations/${fixture.org}`;
+  const billingPath = orgAPI + "/agent-billing";
   expect((await (await page.request.get(billingPath)).json()).invoices).toHaveLength(0);
+
+  async function recordIDs(endpoint:string) {
+    const response = await page.request.get(orgAPI + endpoint);
+    expect(response.ok()).toBe(true);
+    const {items} = await response.json() as {items:{id:string}[]};
+    expect(items.length).toBeGreaterThan(0);
+    return items.map(item=>item.id).sort();
+  }
+  const products = await recordIDs("/products");
+  const conversations = await recordIDs("/conversations");
 
   await review.click();
   await page.getByRole("button",{name:"Создать тестовый счёт"}).click();
   await expect(page.getByText(/Ожидает тестового платежа/)).toBeVisible();
   const {invoices:[invoice]} = await (await page.request.get(billingPath)).json();
   expect(invoice).toMatchObject({amount:1800000,status:"pending"});
+  const commands = await page.context().newPage();
+  await commands.goto(`/dashboard/command?org=${fixture.org}`);
+  await expect(commands.getByText(/Нет действий, доступных по текущей подписке/)).toBeVisible();
+  await expect(commands.getByTestId("agent-task-operation")).toHaveCount(0);
   const event={event_id:randomUUID(),organization_id:fixture.org,invoice_id:invoice.id,kind:"capture",currency:"RUB",amount_kopecks:invoice.amount};
   const key=Buffer.from(process.env.ABA_TEST_PAYMENT_KEY_HEX!,"hex");
   expect(key).toHaveLength(32);
@@ -75,4 +97,9 @@ test("public pricing, saved selection, and signed test payment",async({page,requ
   await expect(page.getByText(/Активные агенты:/)).toContainText("Управление бизнесом");
   await expect(page.getByText(/Оплаченный период до/)).toBeVisible();
   expect((await (await page.request.get(billingPath)).json()).active_products).toHaveLength(7);
+  await commands.reload();
+  await expect(commands.getByTestId("agent-task-operation")).toBeVisible();
+  await expect(commands.getByRole("option",{name:/Финансы · получить сводку/})).toHaveCount(1);
+  expect(await recordIDs("/products")).toEqual(products);
+  expect(await recordIDs("/conversations")).toEqual(conversations);
 });
