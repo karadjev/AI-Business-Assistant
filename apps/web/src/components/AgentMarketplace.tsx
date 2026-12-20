@@ -73,7 +73,11 @@ export function AgentMarketplace({org,marketplace,billing}:{org:string;marketpla
     setNotice("");
     try { await action(); }
     catch (reason) {setError(reason instanceof Error?reason.message:"Счета временно недоступны.");}
-    finally {running.current=false;setBusy(false);}
+    finally {
+      setNow(Date.now());
+      running.current=false;
+      setBusy(false);
+    }
   }
 
   function review(codes:string[],total:number) {
