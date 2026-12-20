@@ -187,15 +187,16 @@ test("test checkout activates only the paid agent after a signed payment", async
   await page.getByRole("button",{name:"Применить импорт"}).click();
   await expect(page.getByRole("status").filter({hasText:"Импорт применён атомарно"})).toBeVisible();
   await page.goto(`/dashboard/team?org=${id}`);
-  const marketplace=page.getByRole("region",{name:"Маркетплейс AI-агентов"});
+  const marketplace=page.getByRole("region",{name:"Подписка на AI-агентов"});
   await marketplace.getByRole("checkbox",{name:/Финансы/}).check();
-  await marketplace.getByRole("button",{name:"Выставить тестовый счёт"}).click();
+  await marketplace.getByRole("button",{name:"Проверить и оформить тестовый счёт"}).click();
+  await marketplace.getByRole("button",{name:"Создать тестовый счёт"}).click();
   await expect(marketplace.getByText(/Ожидает тестового платежа/)).toBeVisible();
   const {invoices:[invoice]}=await (await page.request.get(root+"/agent-billing")).json();
   expect(invoice).toMatchObject({amount:299000,currency:"RUB",status:"pending"});
   await payTestInvoice(request,id!,invoice);
   await marketplace.getByRole("button",{name:"Обновить счета"}).click();
-  await expect(marketplace.getByText("Доступны сейчас Финансы",{exact:true})).toBeVisible();
+  await expect(marketplace.getByText(/Активные агенты: Финансы/)).toBeVisible();
   const csrf=(await page.context().cookies()).find(cookie=>cookie.name==="aba_csrf")?.value;
   expect(csrf).toBeTruthy();
   for (const [agent,status] of [["analytics",403],["finance",202]] as const) {

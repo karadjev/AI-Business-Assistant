@@ -96,7 +96,7 @@ async function proxy(request:Request,{params}:{params:Promise<{path:string[]}>})
   const response=await fetch(`${base}/api/${path}${new URL(request.url).search}`,{method:request.method,headers,body:body?Buffer.from(body):undefined,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(localMessage?28000:5000)});
   const out=new Headers({"Cache-Control":"no-store","Content-Type":"application/json; charset=utf-8"});
   for(const cookie of response.headers.getSetCookie())out.append("Set-Cookie",cookie);
-  for(const name of ["X-Request-ID","Retry-After"]){const value=response.headers.get(name);if(value)out.set(name,value);}
+  for(const name of ["X-Request-ID","Retry-After","Date"]){const value=response.headers.get(name);if(value)out.set(name,value);}
   return new Response(response.status===204?null:await response.text(),{status:response.status,headers:out});
  }catch{return Response.json({error:{code:"SERVICE_UNAVAILABLE",message:"Backend временно недоступен"}},{status:503,headers:{"Cache-Control":"no-store"}});}
 }

@@ -313,3 +313,20 @@ button:not(:disabled), .button, summary {transition: background-color 140ms ease
   .channel-workspace .page-actions {flex-wrap: wrap;}
   .auth-panel {padding: 34px 20px 46px;}
 }
+
+.subscription-picker {display:grid;gap:24px}
+.subscription-fieldset {border:0;padding:0;margin:0;min-inline-size:0}
+.subscription-fieldset legend {font-size:1.2rem;font-weight:700}
+.subscription-fieldset .public-grid {margin-block:12px 0}
+.subscription-plans {grid-template-columns:repeat(2,minmax(0,1fr))}
+.subscription-choice {position:relative;padding-inline-end:48px;cursor:pointer}
+.subscription-choice:has(input:checked) {border-color:var(--accent)}
+.subscription-choice input {position:absolute;inset-block-start:18px;inset-inline-end:18px;width:20px;height:20px;accent-color:var(--accent)}
+.subscription-choice:has(input:focus-visible) {outline:2px solid var(--accent);outline-offset:3px}
+.subscription-fieldset:disabled .subscription-choice {cursor:default}
+.subscription-choice small {color:var(--muted)}
+.subscription-summary {align-items:start}
+.subscription-summary > div {flex:1 1 270px;min-width:0}
+.subscription-summary p {margin-block:6px}
+.subscription-actions {display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+@media (max-width:620px) {.subscription-plans {grid-template-columns:1fr}}

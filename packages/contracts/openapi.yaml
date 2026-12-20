@@ -13602,6 +13602,22 @@
         }
       }
     },
+    "/api/v1/subscription-plans": {
+      "get": {
+        "operationId": "publicSubscriptionPlans",
+        "summary": "Публичный каталог подписок и цен",
+        "responses": {
+          "200": {
+            "description": "Каталог подписок",
+            "content": {
+              "application/json": {
+                "schema": {"$ref": "#/components/schemas/AgentMarketplace"}
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/organizations/{id}/agent-marketplace": {
       "get": {
         "operationId": "listAgentMarketplace",

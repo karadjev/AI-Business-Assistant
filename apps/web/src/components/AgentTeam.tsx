@@ -172,6 +172,18 @@ function parseTeam(value: unknown): Team {
   throw new Error("Состав команды получен в неверном формате.");
 }
 
+const billedCodes = new Map([
+  ["customer","CUSTOMER_SUPPORT"],["sales","SALES"],["product_inventory","INVENTORY"],
+  ["marketing","MARKETING"],["finance","FINANCE"],["analytics","ANALYTICS"],["business_manager","BUSINESS_MANAGER"],
+]);
+
+function parseEntitlement(value:unknown) {
+  if (!isObject(value) || !isTextList(value.active_products) || typeof value.access_model !== "string") {
+    throw new Error("Не удалось проверить подписку.");
+  }
+  return {active:value.active_products, model:value.access_model};
+}
+
 function isTask(value: unknown): value is Task {
   return isObject(value) && typeof value.id === "string" && typeof value.agent_id === "string"
     && typeof value.action === "string" && typeof value.status === "string" && typeof value.created_at === "string"
@@ -253,6 +265,7 @@ export function AgentTeam({organizationId, timezone, owner, getCsrfToken, extern
   const [activityVersion, setActivityVersion] = useState(0);
   const [approvalVersion, setApprovalVersion] = useState(0);
   const team = useResource(owner ? `${root}/agent-team` : null, teamVersion, parseTeam);
+  const entitlement = useResource(owner ? `${root}/agent-billing` : null, teamVersion, parseEntitlement);
   const tasks = useResource(owner ? tasksEndpoint : null, taskVersion, parseTasks, true);
   const audit = useResource(owner ? `${root}/agent-audit` : null, activityVersion, parseAudit);
   const [selected, setSelected] = useState("");
@@ -269,7 +282,11 @@ export function AgentTeam({organizationId, timezone, owner, getCsrfToken, extern
   const pendingKeys = useRef(new Map<string, string>());
 
   const agents = team.data?.agents ?? [];
+  const access = entitlement.data;
+  const hasAccess = (id:string) => access?.model === "synthetic" || access?.model === "legacy" ||
+    access?.active.includes(billedCodes.get(id) ?? "") === true;
   const availableOperations = operations.filter(operation =>
+    hasAccess(operation.agentId) &&
     agents.some(agent => agent.id === operation.agentId && agent.enabled)
     && (operation.action !== "coordinate_daily" || team.data?.profile.capabilities.includes("daily_review"))
     && (operation.action !== "coordinate_growth" || team.data?.profile.capabilities.includes("growth_review")));
@@ -487,7 +504,7 @@ export function AgentTeam({organizationId, timezone, owner, getCsrfToken, extern
       ? <section className={commandCenter ? "command-composer" : undefined} aria-labelledby="agent-create-heading">
         <h3 id="agent-create-heading">{commandCenter ? "Первое поручение" : "Новая задача"}</h3>
         {commandCenter && <p>Выберите доступное действие. Статус и результат появятся в истории поручений.</p>}
-        {team.data && availableOperations.length === 0 && <p>У включённых агентов нет доступных действий.</p>}
+        {team.data && availableOperations.length === 0 && <p>Нет действий, доступных по текущей подписке и настройкам организации.</p>}
         {availableOperations.length > 0 && <form className="catalog-inline" onSubmit={createTask}>
           <label>Действие агента
             <Select value={operation?.id ?? ""} required disabled={submitting}

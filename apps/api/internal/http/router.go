@@ -7,6 +7,7 @@ import (
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/conversations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/instagram"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/specialists"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/telegram"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/whatsapp"
 	"log/slog"
@@ -52,6 +53,9 @@ func NewHandlerWithChannels(db Readiness, log *slog.Logger, timeout time.Duratio
 			h(w, r)
 		})
 	}
+	register("/api/v1/subscription-plans", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, specialists.AgentMarketplace())
+	})
 	register("/health/live", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, HealthResponse{Status: "alive"}) })
 	register("/health/ready", func(w http.ResponseWriter, r *http.Request) {
 		if err := db.Ready(r.Context()); err != nil {

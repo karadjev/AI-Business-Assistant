@@ -1,3 +1,4 @@
+import {PendingSubscriptionLink} from "@/components/SubscriptionPicker";
 import Link from "next/link";
 import {organizations, request} from "@/lib/session";
 import type {AIState} from "@/components/AISettings";
@@ -16,7 +17,7 @@ const setupLabels:Record<string,string> = {NOT_STARTED:"Начало настр�
 export default async function Dashboard({searchParams}:{searchParams:Promise<{org?:string}>}) {
   const list = await organizations(), selected = (await searchParams).org;
   const active = list.find(o => o.id === selected) ?? (selected ? undefined : list[0]);
-  if (!active) return <main id="main" tabIndex={-1}><PageIntro title={selected ? "Магазин недоступен" : "Начнём с вашей организации"}/><EmptyState title={selected ? "Выберите доступный магазин" : "Создайте первую организацию"} href={selected ? "/dashboard/organizations" : "/dashboard/organizations/new"} action={selected ? "Выбрать магазин" : "Создать организацию"}>{selected ? "Откройте магазин, к которому у вас есть доступ." : "Выберите отрасль и откройте кабинет с AI-командой."}</EmptyState></main>;
+  if (!active) return <main id="main" tabIndex={-1}><PageIntro title={selected ? "Магазин недоступен" : "Начнём с вашей организации"}/><PendingSubscriptionLink/><EmptyState title={selected ? "Выберите доступный магазин" : "Создайте первую организацию"} href={selected ? "/dashboard/organizations" : "/dashboard/organizations/new"} action={selected ? "Выбрать магазин" : "Создать организацию"}>{selected ? "Откройте магазин, к которому у вас есть доступ." : "Выберите отрасль и откройте кабинет с AI-командой."}</EmptyState></main>;
   const suffix = `?org=${active.id}`;
   const link = (path:string) => `/dashboard/${path}${suffix}`;
   const pendingLink = `${link("orders")}&status=pending_confirmation`;
@@ -47,6 +48,7 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
   const workshopPending = workshop ? workshop.approvals + workshop.marketing_pending : 0;
   const hasTasks = Boolean(waiting?.length || tasks.length || workshopPending);
   return <main id="main" tabIndex={-1} className="overview overview-polished">
+    <PendingSubscriptionLink/>
     <div className="desktop-overview-intro"><PageIntro title="Главная" description="Обзор работы вашего бизнеса с AI Business Assistant"/></div>
     <div className="mobile-overview-intro"><PageIntro title="Добро пожаловать!" description={active.name}/></div>
     <section className="overview-metrics approved-metrics desktop-overview-metrics" aria-label="Показатели организации">

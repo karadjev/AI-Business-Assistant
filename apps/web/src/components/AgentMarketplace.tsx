@@ -1,140 +1,148 @@
 "use client";
 
-import {useRef,useState,type FormEvent} from "react";
+import {useRef,useState} from "react";
 import {csrf} from "./IdentityForm";
+import {SubscriptionPicker} from "./SubscriptionPicker";
+import type {Marketplace} from "@/lib/subscriptions";
 
-type Product = {agent_id:string;code:string;monthly_price_kopecks:number};
-export type Marketplace = {currency:string;products:Product[];full_business?:{code:string;monthly_price_kopecks:number}};
+type Line = {product_code:string; amount:number; starts_at:string|null; ends_at:string|null};
 type Invoice = {
   id:string; amount:number; refunded:number; status:"pending"|"paid"|"partially_refunded"|"refunded";
-  created_at:string; lines:{product_code:string; ends_at:string|null}[];
+  created_at:string; lines:Line[];
 };
-type Billing = {test_checkout:boolean; access_model:"full_business"|"individual"|"legacy"|"synthetic"|"unavailable"; auto_renew:boolean; active_products:string[]; invoices:Invoice[]};
+type Billing = {test_checkout:boolean; access_model:"individual"|"full_business"|"legacy"|"synthetic"|"unavailable"; auto_renew:boolean; active_products:string[]; invoices:Invoice[]};
+type Confirmation = {codes:string[];total:number};
+
 const invoiceStatus = {
   pending:"Ожидает тестового платежа", paid:"Оплачен", partially_refunded:"Частичный возврат", refunded:"Возвращён",
 };
 const names:Record<string,string> = {
-  CUSTOMER_SUPPORT:"Поддержка клиентов",
+  CUSTOMER_SUPPORT:"Поддержка клиентов", SALES:"Продажи", INVENTORY:"Товары и остатки",
+  MARKETING:"Маркетинг", FINANCE:"Финансы", ANALYTICS:"Аналитика", BUSINESS_MANAGER:"Управление бизнесом",
   FULL_BUSINESS:"Полный бизнес",
-  SALES:"Продажи",
-  INVENTORY:"Товары и остатки",
-  MARKETING:"Маркетинг",
-  FINANCE:"Финансы",
-  ANALYTICS:"Аналитика",
-  BUSINESS_MANAGER:"Управление бизнесом",
 };
 
-export function AgentMarketplace({org,marketplace,billing}:{org:string;marketplace:Marketplace;billing:Billing|null}) {
+export function AgentMarketplace({org,marketplace,billing,readAt}:{org:string;marketplace:Marketplace;billing:Billing|null;readAt:number|null}) {
   const [history,setHistory] = useState(billing);
+  const [now,setNow] = useState(readAt);
   const retry = useRef<{selection:string;key:string}|null>(null);
-  const [fullBusiness,setFullBusiness] = useState(false);
-  const [total,setTotal] = useState<number|null>(null);
+  const running = useRef(false);
+  const [confirmation,setConfirmation] = useState<Confirmation|null>(null);
+  const [notice,setNotice] = useState("");
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
-  const money = new Intl.NumberFormat("ru-RU",{style:"currency",currency:marketplace.currency,maximumFractionDigits:2});
-  async function billingRequest(command?:Record<string,unknown>) {
-    setBusy(true);
-    setError("");
-    try {
-      const response = await fetch(`/api/v1/organizations/${org}/agent-billing`,{
-        method:command?"POST":"GET",
-        headers:command?{"Content-Type":"application/json","X-CSRF-Token":csrf()}:undefined,
-        body:command?JSON.stringify(command):undefined,
-        signal:AbortSignal.timeout(8000),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error?.message??"Счета временно недоступны.");
-      if (command?.action==="invoice") {
-        retry.current = null;
-        setHistory(current=>({...result,invoices:[
-          ...result.invoices,...(current?.invoices??[]).filter(invoice=>!result.invoices.some((created:Invoice)=>created.id===invoice.id)),
-        ]}));
-      } else {
-        setHistory(result);
-      }
-    } catch (reason) {
-      setError(reason instanceof Error?reason.message:"Счета временно недоступны.");
-    } finally {
-      setBusy(false);
-    }
+  const root = `/api/v1/organizations/${org}`;
+  const money = (amount:number) => new Intl.NumberFormat("ru-RU",{style:"currency",currency:marketplace.currency,maximumFractionDigits:2}).format(amount/100);
+  const day = (value:string) => new Intl.DateTimeFormat("ru-RU").format(new Date(value));
+  const pending = history?.invoices.some(invoice=>invoice.status==="pending");
+  const active = history?.active_products ?? [];
+  const full = history?.access_model==="full_business";
+  const paidLines = (history?.invoices ?? []).filter(i=>i.status==="paid"||i.status==="partially_refunded")
+    .flatMap(i=>i.lines).filter(line=>now!==null && line.ends_at && line.starts_at && Date.parse(line.starts_at)<=now && Date.parse(line.ends_at)>now
+      && (full ? line.product_code===marketplace.full_business?.code : active.includes(line.product_code)));
+  const currentLines = [...new Map(paidLines.map(line=>[line.product_code,line])).values()];
+  const ends = [...new Set(currentLines.map(l=>l.ends_at!))].sort();
+  const bill = active.length && (full ? marketplace.full_business : true)
+    ? full ? marketplace.full_business!.monthly_price_kopecks : marketplace.products.filter(p=>active.includes(p.code)).reduce((sum,p)=>sum+p.monthly_price_kopecks,0)
+    : null;
+
+  async function api(endpoint:string, command?:Record<string,unknown>) {
+    const response = await fetch(root+endpoint,{
+      method:command?"POST":"GET",
+      headers:command?{"Content-Type":"application/json","X-CSRF-Token":csrf()}:undefined,
+      body:command?JSON.stringify(command):undefined,
+      signal:AbortSignal.timeout(8000),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error?.message??"Счета временно недоступны.");
+    const observed = Date.parse(response.headers.get("date")??"");
+    if (Number.isFinite(observed)) setNow(observed);
+    return data;
   }
 
-  async function quote(event:FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const product_codes = fullBusiness && marketplace.full_business
-      ? [marketplace.full_business.code]
-      : new FormData(event.currentTarget).getAll("agent").map(String);
-    if ((event.nativeEvent as SubmitEvent).submitter?.getAttribute("value")==="invoice") {
-      if (!product_codes.length) {
-        setError("Выберите хотя бы одного агента.");
-        return;
+  async function run(action:()=>Promise<void>) {
+    if (running.current) return;
+    running.current = true;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try { await action(); }
+    catch (reason) {setError(reason instanceof Error?reason.message:"Счета временно недоступны.");}
+    finally {running.current=false;setBusy(false);}
+  }
+
+  function review(codes:string[],total:number) {
+    void run(async()=>{
+      const quote = await api("/agent-marketplace",{product_codes:codes});
+      if (quote.monthly_total_kopecks!==total || quote.currency!==marketplace.currency) {
+        throw new Error("Цена изменилась. Обновите страницу для нового расчёта.");
       }
-      const selection = product_codes.join(",");
+      setConfirmation({codes,total});
+    });
+  }
+
+  function invoice(order:Confirmation) {
+    void run(async()=>{
+      const selection = order.codes.join(",");
       if (retry.current?.selection!==selection) retry.current={selection,key:crypto.randomUUID()};
-      await billingRequest({action:"invoice",product_codes,request_key:retry.current.key});
-      return;
-    }
-    setBusy(true);
-    setError("");
-    setTotal(null);
-    try {
-      const response = await fetch(`/api/v1/organizations/${org}/agent-marketplace`,{
-        method:"POST",
-        headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},
-        body:JSON.stringify({product_codes}),
-        signal:AbortSignal.timeout(8000),
-      });
-      if (!response.ok) throw new Error(`Quote request failed: ${response.status}`);
-      const result = await response.json();
-      setTotal(result.monthly_total_kopecks);
-    } catch {
-      setError("Не удалось рассчитать стоимость. Попробуйте ещё раз.");
-    } finally {
-      setBusy(false);
-    }
+      const result:Billing = await api("/agent-billing",{action:"invoice",product_codes:order.codes,request_key:retry.current.key});
+      retry.current=null;
+      setConfirmation(null);
+      setHistory(previous=>({...result,invoices:[
+        ...result.invoices,...(previous?.invoices??[]).filter(item=>!result.invoices.some(created=>created.id===item.id)),
+      ]}));
+      setNotice("Тестовый счёт создан. Доступ изменится после подтверждённого тестового платежа.");
+    });
   }
 
-  return <section className="panel commercial-panel" aria-labelledby="marketplace-heading">
-    <h2 id="marketplace-heading">Маркетплейс AI-агентов</h2>
-    {history?.access_model==="full_business"&&<p>Полный бизнес · все семь агентов</p>}
-    {history?.access_model==="legacy"&&<p>Доступ предоставлен по действующему плану организации.</p>}
-    {history?.access_model==="synthetic"&&<p>В тестовой организации действует демонстрационный доступ.</p>}
-    {history?.test_checkout===false&&<p>Можно рассчитать стоимость выбранных агентов. Оплата пока недоступна.</p>}
-    {history&&<p>Доступны сейчас {history.active_products.map(code=>names[code]??code).join(", ")||"нет активных индивидуальных подписок"}</p>}
-    <form onSubmit={quote} onChange={()=>{setTotal(null);setError("");}}>
-      <fieldset disabled={busy}>
-        <legend>Выберите подписку</legend>
-        {marketplace.full_business&&<label>
-          <input type="checkbox" checked={fullBusiness} onChange={event=>setFullBusiness(event.target.checked)}/>
-          {" "}Полный бизнес · все семь агентов · {money.format(marketplace.full_business.monthly_price_kopecks/100)} в месяц
-        </label>}
-        {history?.test_checkout&&marketplace.full_business&&<p>Смена тарифа доступна после окончания оплаченного периода. Если включено автопродление, отключите его заранее.</p>}
-        {marketplace.products.map(product=><div key={product.agent_id}>
-          <label><input type="checkbox" disabled={fullBusiness} name="agent" value={product.code}/> {names[product.code]??product.code}
-            {" · "}{money.format(product.monthly_price_kopecks/100)} в месяц</label>
-          {history?.active_products.includes(product.code)&&<span> · Активен</span>}
-        </div>)}
-        <button type="submit">{busy?"Подождите…":"Рассчитать стоимость"}</button>
-        {history?.test_checkout&&<button type="submit" value="invoice">Выставить тестовый счёт</button>}
-      </fieldset>
-    </form>
-    {total!==null&&<p role="status">Стоимость в месяц {money.format(total/100)}</p>}
+  return <section id="agent-subscription" className="panel commercial-panel" aria-labelledby="marketplace-heading">
+    <h2 id="marketplace-heading">Подписка на AI-агентов</h2>
+    <div className="public-card">
+      <h3>Текущий доступ</h3>
+      <p>{full?"Полный бизнес":active.length?"Индивидуальная":history?.access_model==="legacy"?"Действующий план организации":
+        history?.access_model==="synthetic"?"Демонстрационный доступ":history?"Нет активной подписки":"Статус подписки временно недоступен"}</p>
+      {active.length>0&&<p>Активные агенты: {active.map(code=>names[code]??code).join(", ")}.</p>}
+      {bill!==null&&<p>{money(bill)} в месяц по текущему тарифу.</p>}
+      {ends.length===1&&<p>Оплаченный период до {day(ends[0])}.</p>}
+      {ends.length>1&&<ul>{currentLines.map(l=><li key={l.product_code}>{names[l.product_code]} · до {day(l.ends_at!)}</li>)}</ul>}
+      {pending&&<p>Есть счёт, ожидающий подтверждения.</p>}
+    </div>
+    <p>Переход между тарифами доступен после окончания оплаченного периода. Чтобы сменить тариф, заранее отключите автопродление. Подключение дополнительных агентов оформляется отдельно.</p>
+    <SubscriptionPicker marketplace={marketplace}>{(codes,total)=><div className="subscription-actions">
+      {history?.test_checkout
+        ? <button className="button primary" disabled={!codes.length||busy||pending||confirmation!==null} onClick={()=>review(codes,total)}>
+          {busy?"Подождите…":"Проверить и оформить тестовый счёт"}
+        </button>
+        : <p>Онлайн-оплата недоступна. Выбор тарифа сохранён в этом браузере.</p>}
+    </div>}</SubscriptionPicker>
+    {confirmation&&<section className="public-card" aria-label="Подтверждение тестового счёта">
+      <h3>Проверьте тестовый счёт</h3>
+      <p>{confirmation.codes.map(code=>names[code]??code).join(", ")} · {money(confirmation.total)} за месяц.</p>
+      <p>Тестовый счёт не запускает списание.</p>
+      <div className="subscription-actions">
+        <button className="button primary" disabled={busy} onClick={()=>invoice(confirmation)}>Создать тестовый счёт</button>
+        <button className="button secondary" disabled={busy} onClick={()=>{setConfirmation(null);setNotice("Оформление отменено. Счёт не создан.");}}>Отменить оформление</button>
+      </div>
+    </section>}
     {history?.test_checkout&&<section aria-label="Тестовые счета">
       <h3>Тестовые счета</h3>
-      <button type="button" disabled={busy} onClick={()=>void billingRequest()}>Обновить счета</button>
-      {history.invoices.some(invoice=>invoice.status==="paid"||invoice.status==="partially_refunded")&&
-        <button type="button" disabled={busy} onClick={()=>void billingRequest({action:"renewal",auto_renew:!history.auto_renew})}>
-          {history.auto_renew?"Отменить автопродление":"Разрешить автопродление"}
-        </button>}
+      <div className="subscription-actions">
+        <button type="button" className="button secondary" disabled={busy} onClick={()=>void run(async()=>setHistory(await api("/agent-billing")))}>Обновить счета</button>
+        {history.invoices.some(invoice=>invoice.status==="paid"||invoice.status==="partially_refunded")&&
+          <button type="button" className="button secondary" disabled={busy} onClick={()=>void run(async()=>setHistory(await api("/agent-billing",{action:"renewal",auto_renew:!history.auto_renew})))}>
+            {history.auto_renew?"Отменить автопродление":"Разрешить автопродление"}
+          </button>}
+      </div>
       <ul>{history.invoices.map(invoice=><li key={invoice.id}>
-        {new Intl.DateTimeFormat("ru-RU").format(new Date(invoice.created_at))} · {invoiceStatus[invoice.status]} · {money.format(invoice.amount/100)}
-        {invoice.refunded>0&&<span> · возврат {money.format(invoice.refunded/100)}</span>}
+        {day(invoice.created_at)} · {invoiceStatus[invoice.status]} · {money(invoice.amount)}
+        {invoice.refunded>0&&<span> · возврат {money(invoice.refunded)}</span>}
         <ul>{invoice.lines.map(line=><li key={line.product_code}>
           {names[line.product_code]??line.product_code}
-          {line.ends_at&&invoice.status!=="refunded"&&<span> · до {new Intl.DateTimeFormat("ru-RU").format(new Date(line.ends_at))}</span>}
+          {line.ends_at&&invoice.status!=="refunded"&&<span> · до {day(line.ends_at)}</span>}
         </li>)}</ul>
       </li>)}</ul>
     </section>}
+    {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert">{error}</p>}
   </section>;
 }
