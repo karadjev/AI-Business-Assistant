@@ -16,7 +16,7 @@ export default async function Page({searchParams}:{searchParams:Promise<{org?:st
  const usageData=usage.ok?await usage.json():null;
  return <main id="main" tabIndex={-1} className="team-workspace"><PageIntro title="Сотрудники и ресурсы"/>
   {owned.length>1&&<nav aria-label="Организация для подписки" className="subscription-actions">{owned.map(item=><Link className="button secondary" key={item.id} aria-current={item.id===org.id?"page":undefined} href={`/dashboard/team?org=${item.id}#agent-subscription`}>{item.name}</Link>)}</nav>}
-  {marketplace.ok?<AgentMarketplace key={org.id} org={org.id} marketplace={await marketplace.json()} readAt={Date.parse(billing.headers.get("date")??"")||null} billing={billing?.ok?await billing.json():null}/>:<p role="alert">Маркетплейс временно недоступен.</p>}
+  {marketplace.ok?<AgentMarketplace key={org.id} org={org.id} marketplace={await marketplace.json()} billing={billing?.ok?await billing.json():null}/>:<p role="alert">Маркетплейс временно недоступен.</p>}
   {team.ok&&usageData?<OrganizationTeam key={org.id} org={org.id} team={await team.json()} usage={usageData}/>:<p role="alert">Не удалось загрузить данные организации.</p>}
   <div id="subscription">{commercial.ok?<CommercialPlan key={org.id} org={org.id} state={await commercial.json()} legacyStaffLimit={usageData?.staff_limit}/>:<p role="alert">Тариф и лимиты временно недоступны.</p>}</div>
  </main>;

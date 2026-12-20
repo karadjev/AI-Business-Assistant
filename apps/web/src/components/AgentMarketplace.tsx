@@ -1,6 +1,6 @@
 "use client";
 
-import {useRef,useState} from "react";
+import {useEffect,useRef,useState} from "react";
 import {csrf} from "./IdentityForm";
 import {SubscriptionPicker} from "./SubscriptionPicker";
 import type {Marketplace} from "@/lib/subscriptions";
@@ -22,9 +22,16 @@ const names:Record<string,string> = {
   FULL_BUSINESS:"Полный бизнес",
 };
 
-export function AgentMarketplace({org,marketplace,billing,readAt}:{org:string;marketplace:Marketplace;billing:Billing|null;readAt:number|null}) {
+export function AgentMarketplace({org,marketplace,billing}:{org:string;marketplace:Marketplace;billing:Billing|null}) {
   const [history,setHistory] = useState(billing);
-  const [now,setNow] = useState(readAt);
+  const [now,setNow] = useState<number|null>(null);
+  useEffect(()=>{
+    // Read the clock after hydration; UTC timestamps come from the backend.
+    const refresh = () => setNow(Date.now());
+    const timer = window.setTimeout(refresh,0);
+    const interval = window.setInterval(refresh,30_000);
+    return ()=>{window.clearTimeout(timer);window.clearInterval(interval);};
+  },[]);
   const retry = useRef<{selection:string;key:string}|null>(null);
   const running = useRef(false);
   const [confirmation,setConfirmation] = useState<Confirmation|null>(null);
@@ -55,8 +62,6 @@ export function AgentMarketplace({org,marketplace,billing,readAt}:{org:string;ma
     });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error?.message??"Счета временно недоступны.");
-    const observed = Date.parse(response.headers.get("date")??"");
-    if (Number.isFinite(observed)) setNow(observed);
     return data;
   }
 
