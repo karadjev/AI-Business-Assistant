@@ -11,6 +11,7 @@ test.skip(!fixtureBinary || !/^http:\/\/127\.0\.0\.1:\d+$/.test(base) ||
 test("public pricing, saved selection, and signed test payment",async({page,request},testInfo)=>{
   test.setTimeout(75_000);
   const fixture = JSON.parse(execFileSync(fixtureBinary!,["demo",randomUUID()],{encoding:"utf8"}));
+  await page.emulateMedia({colorScheme:"dark"});
   await page.goto("/pricing");
   const agents = page.getByRole("group",{name:"AI-агенты"});
   const total = page.getByRole("region",{name:"Итог подписки"}).getByRole("status");
