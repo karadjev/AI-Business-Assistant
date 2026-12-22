@@ -1,3 +1,4 @@
+import {SmartOnboarding, type OnboardingDraft} from "@/components/SmartOnboarding";
 import {PendingSubscriptionLink} from "@/components/SubscriptionPicker";
 import Link from "next/link";
 import {organizations, request} from "@/lib/session";
@@ -17,7 +18,8 @@ const setupLabels:Record<string,string> = {NOT_STARTED:"Начало настр�
 export default async function Dashboard({searchParams}:{searchParams:Promise<{org?:string}>}) {
   const list = await organizations(), selected = (await searchParams).org;
   const active = list.find(o => o.id === selected) ?? (selected ? undefined : list[0]);
-  if (!active) return <main id="main" tabIndex={-1}><PageIntro title={selected ? "Магазин недоступен" : "Начнём с вашей организации"}/><PendingSubscriptionLink/><EmptyState title={selected ? "Выберите доступный магазин" : "Создайте первую организацию"} href={selected ? "/dashboard/organizations" : "/dashboard/organizations/new"} action={selected ? "Выбрать магазин" : "Создать организацию"}>{selected ? "Откройте магазин, к которому у вас есть доступ." : "Выберите отрасль и откройте кабинет с AI-командой."}</EmptyState></main>;
+  const draft = !selected || active ? await request("auth/onboarding").then(async r => r.ok ? await r.json() as OnboardingDraft : null).catch(() => null) : null;
+  if (!active) return <main id="main" tabIndex={-1}><PageIntro title={selected ? "Магазин недоступен" : "Начнём с вашей организации"}/><PendingSubscriptionLink/>{draft && !selected && <SmartOnboarding initial={draft}/>}<EmptyState title={selected ? "Выберите доступный магазин" : "Создайте первую организацию"} href={selected ? "/dashboard/organizations" : "/dashboard/organizations/new"} action={selected ? "Выбрать магазин" : "Создать организацию"}>{selected ? "Откройте магазин, к которому у вас есть доступ." : "Создать организацию можно в любое время."}</EmptyState></main>;
   const suffix = `?org=${active.id}`;
   const link = (path:string) => `/dashboard/${path}${suffix}`;
   const pendingLink = `${link("orders")}&status=pending_confirmation`;
@@ -26,7 +28,7 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
   }
   const manages = active.is_test && active.can_manage_orders;
   const owner = active.role === "owner";
-  const [state, health, pending, setup, workshop, conversations, team, agentTasks] = await Promise.all([
+  const [state, health, pending, setup, workshop, conversations, team, agentTasks, billing] = await Promise.all([
     manages ? load<AIState>("ai-settings") : null,
     owner ? load<Health>("catalog-control?page=1") : null,
     manages ? load<{items:Order[]}>("orders?status=pending_confirmation&page=1") : null,
@@ -35,6 +37,7 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
     manages ? load<{items:Conversation[]}>("conversations") : null,
     owner && active.is_test ? load<{agents:DashboardAgent[]}>("agent-team") : null,
     owner && active.is_test ? load<{items:DashboardTask[]}>("agent-tasks") : null,
+    owner ? load<{access_model:string;active_products:string[]}>("agent-billing") : null,
   ]);
   // Never substitute all orders or historical handoff events for current work.
   const waiting = pending?.items.filter(order => order.status === "pending_confirmation");
@@ -48,7 +51,11 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
   const workshopPending = workshop ? workshop.approvals + workshop.marketing_pending : 0;
   const hasTasks = Boolean(waiting?.length || tasks.length || workshopPending);
   return <main id="main" tabIndex={-1} className="overview overview-polished">
-    <PendingSubscriptionLink/>
+    <PendingSubscriptionLink org={active.id}/>
+    {billing && (billing.access_model === "full_business" || billing.active_products?.length > 0) &&
+      <p className="overview-profile"><Link href={`${link("team")}#agent-subscription`}>{billing.access_model === "full_business"
+        ? "Активная подписка · Полный бизнес" : `Активные агенты по подписке · ${billing.active_products.length}`}</Link></p>}
+    {draft && owner && <SmartOnboarding key={active.id} initial={draft} org={active}/>}
     <div className="desktop-overview-intro"><PageIntro title="Главная" description="Обзор работы вашего бизнеса с AI Business Assistant"/></div>
     <div className="mobile-overview-intro"><PageIntro title="Добро пожаловать!" description={active.name}/></div>
     <section className="overview-metrics approved-metrics desktop-overview-metrics" aria-label="Показатели организации">

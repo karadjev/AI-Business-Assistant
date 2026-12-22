@@ -36,9 +36,10 @@ export default async function Page({searchParams}: {searchParams: Promise<{org?:
   const response = await request(`organizations/${org.id}/agent-team`).catch(() => null);
   const data = response?.ok ? await response.json().catch(() => null) : null;
   const profile = data?.profile;
+  const draft = await request("auth/onboarding").then(async r => r.ok ? await r.json() : null).catch(() => null);
   return <main id="main" tabIndex={-1} className="onboarding-experience"><p className="intelligence-kicker">Начало работы · шаг 2 из 2</p><h1>Выберите отрасль</h1><p className="lead">{org.name}</p>
     {typeof profile?.model === "string" && typeof profile.industry === "string" && Number.isSafeInteger(profile.revision)
-      ? <BusinessOnboarding key={org.id} org={org.id} profile={profile}/>
+      ? <BusinessOnboarding key={org.id} org={org.id} profile={profile} suggestion={draft?.status === "confirmed" ? draft.profile : undefined}/>
       : <><p role="alert">Не удалось загрузить профиль организации.</p>
         <Link prefetch={false} href={`/dashboard/onboarding?org=${org.id}&flow=business`}>Повторить</Link></>}
   </main>;

@@ -30,7 +30,7 @@ async function mailLink(request:APIRequestContext, email:string, route:string) {
 }
 
 async function login(page:Page, email:string, password:string) {
-  await page.goto("/login");
+  await page.goto("/login?method=password");
   await page.getByLabel("Email",{exact:true}).fill(email);
   await page.getByLabel("Пароль",{exact:true}).fill(password);
   await page.getByRole("button",{name:"Войти",exact:true}).click();

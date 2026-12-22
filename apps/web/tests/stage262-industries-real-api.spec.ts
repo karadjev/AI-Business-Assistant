@@ -11,7 +11,7 @@ type Task = {id: string; parent_id?: string; status: string; result?: unknown[]}
 type Row = {id: string; version: number; status: string; request_kind: string};
 
 async function client(page: Page, shop: Shop) {
-  await page.goto("/login");
+  await page.goto("/login?method=password");
   await page.getByLabel("Email", {exact: true}).fill(shop.owner.email);
   await page.getByLabel("Пароль", {exact: true}).fill(shop.owner.password);
   await page.getByRole("button", {name: "Войти", exact: true}).click();

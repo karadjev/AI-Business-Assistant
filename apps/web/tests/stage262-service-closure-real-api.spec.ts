@@ -15,7 +15,7 @@ test("approved offering rules and durable receipt use the committed booking afte
     id: string; owner: {email: string; password: string}; conversation: string; offering: string; resource: string;
     foreign_conversation: string; slots: {staff: {starts_at: string; ends_at: string}};
   };
-  await page.goto("/login");
+  await page.goto("/login?method=password");
   await page.getByLabel("Email", {exact: true}).fill(f.owner.email);
   await page.getByLabel("Пароль", {exact: true}).fill(f.owner.password);
   await page.getByRole("button", {name: "Войти", exact: true}).click();

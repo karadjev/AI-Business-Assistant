@@ -5,24 +5,14 @@ import {useRouter} from "next/navigation";
 import {useRef, useState, type FormEvent} from "react";
 import {csrf} from "./IdentityForm";
 
-const profiles = [
-  {id: "vehicle_service_hybrid", model: "hybrid", industry: "vehicle_service", label: "Автосервис с продажей запчастей"},
-  {id: "vehicle_service", model: "service", industry: "vehicle_service", label: "Автосервис без продажи запчастей"},
-  {id: "electronics", model: "trade", industry: "electronics", label: "Электроника"},
-  {id: "auto_parts", model: "trade", industry: "auto_parts", label: "Автозапчасти"},
-  {id: "building_materials", model: "trade", industry: "building_materials", label: "Строительные материалы"},
-  {id: "furniture", model: "trade", industry: "furniture", label: "Мебель"},
-  {id: "apparel", model: "trade", industry: "apparel", label: "Одежда"},
-  {id: "personal_services", model: "service", industry: "personal_services", label: "Персональные услуги"},
-  {id: "real_estate", model: "agency", industry: "real_estate", label: "Недвижимость"},
-];
+import {businessProfiles as profiles} from "@/lib/business-profiles";
 
 type Profile = {model: string; industry: string; revision: number};
 
-export function BusinessOnboarding({org, profile}: {org: string; profile: Profile}) {
+export function BusinessOnboarding({org, profile, suggestion}: {org: string; profile: Profile; suggestion?: string}) {
   const router = useRouter();
   const submitting = useRef(false);
-  const [selectedProfile, setSelectedProfile] = useState("");
+  const [selectedProfile, setSelectedProfile] = useState(profiles.some(item => item.id === suggestion) ? suggestion ?? "" : "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const current = profiles.find(item => item.model === profile.model && item.industry === profile.industry);

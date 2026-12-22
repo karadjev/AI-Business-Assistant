@@ -11,7 +11,7 @@ const fixture = () => JSON.parse(readFileSync(fixturePath!, "utf8")) as Record<s
 const home = (shop: Shop) => `/api/v1/organizations/${shop.id}`;
 
 async function login(page: Page, shop: Shop) {
-  await page.goto("/login");
+  await page.goto("/login?method=password");
   await page.getByLabel("Email", {exact: true}).fill(shop.owner.email);
   await page.getByLabel("Пароль", {exact: true}).fill(shop.owner.password);
   await page.getByRole("button", {name: "Войти", exact: true}).click();

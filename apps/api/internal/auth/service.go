@@ -57,7 +57,7 @@ func (s *Service) Limit(ctx context.Context, key string, limit int, window time.
 	}
 	return nil
 }
-func (s *Service) Register(ctx context.Context, email, password, name string) error {
+func (s *Service) Register(ctx context.Context, email, password, name string, legalVersion ...string) error {
 	normalized, e := Email(email)
 	if e != nil {
 		return e
@@ -65,6 +65,13 @@ func (s *Service) Register(ctx context.Context, email, password, name string) er
 	name = strings.TrimSpace(name)
 	if strings.ContainsRune(name, 0) || !PasswordValid(password) || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 100 {
 		return Failure(422, "VALIDATION_ERROR", "Пароль: 12–128 символов; имя: 1–100 символов")
+	}
+	legal := s.Config.RegistrationLegal
+	if legal.Version == "" {
+		return Failure(503, "REGISTRATION_UNAVAILABLE", "Регистрация временно недоступна")
+	}
+	if len(legalVersion) != 1 || legalVersion[0] != legal.Version {
+		return Failure(422, "LEGAL_ACCEPTANCE_REQUIRED", "Примите действующие документы для создания аккаунта")
 	}
 	if err := s.acquire(ctx); err != nil {
 		return err
@@ -77,7 +84,9 @@ func (s *Service) Register(ctx context.Context, email, password, name string) er
 	}
 	defer tx.Rollback(ctx)
 	id := UUID()
-	tag, e := tx.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name) VALUES($1,$2,$3,$4) ON CONFLICT(email) DO NOTHING`, id, normalized, hash, name)
+	tag, e := tx.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,accepted_legal_version,accepted_legal_at)
+	 VALUES($1,$2,$3,$4,$5,now()) ON CONFLICT(email) DO NOTHING`,
+		id, normalized, hash, name, legal.Version)
 	if e != nil {
 		return Unavailable()
 	}
@@ -248,8 +257,9 @@ func (s *Service) Login(ctx context.Context, email, password, previous string) (
 	if e != nil && !errors.Is(e, pgx.ErrNoRows) {
 		return User{}, "", "", Unavailable()
 	}
-	if errors.Is(e, pgx.ErrNoRows) {
+	if errors.Is(e, pgx.ErrNoRows) || hash == "!passwordless" {
 		hash = s.dummy
+		verified = false
 	}
 	if err := s.acquire(ctx); err != nil {
 		return User{}, "", "", err
@@ -259,26 +269,35 @@ func (s *Service) Login(ctx context.Context, email, password, previous string) (
 	if !matches || !verified {
 		return User{}, "", "", Failure(401, "INVALID_CREDENTIALS", "Неверные данные или email ещё не подтверждён")
 	}
-	token, csrf := Token(), Token()
 	tx, e := s.Pool.Begin(ctx)
 	if e != nil {
 		return User{}, "", "", Unavailable()
 	}
 	defer tx.Rollback(ctx)
-	if previous != "" {
-		if _, e = tx.Exec(ctx, `SELECT platform.revoke_session($1)`, Hash(previous)); e != nil {
-			return User{}, "", "", Unavailable()
-		}
-	}
-	_, e = tx.Exec(ctx, `INSERT INTO platform.sessions(id,user_id,token_hash,csrf_hash,expires_at,idle_expires_at) VALUES($1,$2,$3,$4,$5,$6)`, UUID(), user.ID, Hash(token), Hash(csrf), time.Now().Add(s.Config.SessionTTL), time.Now().Add(s.Config.IdleTTL))
+	token, csrf, e := s.createSession(ctx, tx, user.ID, previous)
 	if e != nil {
-		return User{}, "", "", Unavailable()
+		return User{}, "", "", e
 	}
 	if e = tx.Commit(ctx); e != nil {
 		return User{}, "", "", Unavailable()
 	}
 	return user, token, csrf, nil
 }
+
+func (s *Service) createSession(ctx context.Context, tx pgx.Tx, userID, previous string) (string, string, error) {
+	token, csrf := Token(), Token()
+	if previous != "" {
+		if _, err := tx.Exec(ctx, `SELECT platform.revoke_session($1)`, Hash(previous)); err != nil {
+			return "", "", Unavailable()
+		}
+	}
+	now := time.Now()
+	if _, err := tx.Exec(ctx, `INSERT INTO platform.sessions(id,user_id,token_hash,csrf_hash,expires_at,idle_expires_at) VALUES($1,$2,$3,$4,$5,$6)`, UUID(), userID, Hash(token), Hash(csrf), now.Add(s.Config.SessionTTL), now.Add(s.Config.IdleTTL)); err != nil {
+		return "", "", Unavailable()
+	}
+	return token, csrf, nil
+}
+
 func (s *Service) Authenticate(ctx context.Context, token string) (Session, error) {
 	if len(token) != 43 {
 		return Session{}, Failure(401, "UNAUTHENTICATED", "Войдите в аккаунт")

@@ -29,7 +29,7 @@ func testIdentity(t *testing.T, database *db.Database, admin *pgx.Conn, ctx cont
 	if smtp == "" {
 		smtp = "mailpit:1025"
 	}
-	cfg := config.Auth{Origin: "http://127.0.0.1:3000", EmailKey: bytes.Repeat([]byte{7}, 32), SMTPAddr: smtp, SessionTTL: time.Hour, IdleTTL: time.Hour, VerificationTTL: time.Hour}
+	cfg := config.Auth{Origin: "http://127.0.0.1:3000", EmailKey: bytes.Repeat([]byte{7}, 32), SMTPAddr: smtp, SessionTTL: time.Hour, IdleTTL: time.Hour, VerificationTTL: time.Hour, RegistrationLegal: config.RegistrationLegal{Version: "synthetic-v1", Terms: "https://example.test/terms", Privacy: "https://example.test/privacy"}}
 	s := auth.New(database.Pool, cfg)
 	h := httpapi.NewHandler(database, slog.New(slog.NewJSONHandler(io.Discard, nil)), 5*time.Second, 16384, s)
 	type client struct {
@@ -71,12 +71,18 @@ func testIdentity(t *testing.T, database *db.Database, admin *pgx.Conn, ctx cont
 	emailA := "test-a@example.test"
 	emailB := "test-b@example.test"
 	register := func(email, name string) {
-		expect(request(a, "POST", "/api/v1/auth/register", map[string]string{"email": email, "password": password, "display_name": name}, true, false), 202)
+		expect(request(a, "POST", "/api/v1/auth/register", map[string]string{"email": email, "password": password, "display_name": name, "legal_version": "synthetic-v1"}, true, false), 202)
 	}
 	expect(request(a, "POST", "/api/v1/auth/register", map[string]string{"email": "bad", "password": "short", "display_name": "A"}, true, false), 422)
 	register("  TEST-A@EXAMPLE.TEST ", "<img src=x onerror=alert(1)>")
 	register(emailB, "User B")
-	duplicate := request(a, "POST", "/api/v1/auth/register", map[string]string{"email": emailA, "password": password, "display_name": "Other"}, true, false)
+	defer func() {
+		if _, err := admin.Exec(ctx, `UPDATE platform.users SET accepted_legal_at=NULL,accepted_legal_version=NULL WHERE email IN ($1,$2)`, emailA, emailB); err != nil {
+			t.Error("reset historical rollback fixtures", err)
+		}
+	}()
+
+	duplicate := request(a, "POST", "/api/v1/auth/register", map[string]string{"email": emailA, "password": password, "display_name": "Other", "legal_version": "synthetic-v1"}, true, false)
 	expect(duplicate, 202)
 	if strings.Contains(duplicate.Body.String(), "exists") {
 		t.Fatal("account enumeration")

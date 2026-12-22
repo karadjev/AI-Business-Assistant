@@ -13,7 +13,7 @@ test("real local FAQ inference through Playground and both mock transports", asy
   const question = "Когда работает тестовый офис?";
   const sharedQuery = "По каким дням вы принимаете посетителей?";
   const answer = "SYNTHETIC: тестовый офис открыт по будням с 09:00 до 17:00.";
-  await page.goto("/login");
+  await page.goto("/login?method=password");
   await page.getByLabel("Email",{exact:true}).fill(fixture.owner.email);
   await page.getByLabel("Пароль",{exact:true}).fill(fixture.owner.password);
   await page.getByRole("button",{name:"Войти",exact:true}).click();

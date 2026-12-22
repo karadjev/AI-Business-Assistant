@@ -22,7 +22,7 @@ const base = (f: Fixture) => `/api/v1/organizations/${f.id}`;
 const operations = (f: Fixture, path: string) => `${base(f)}/operations/${path}`;
 
 async function login(page: Page, user: User) {
-  await page.goto("/login");
+  await page.goto("/login?method=password");
   await page.getByLabel("Email", {exact: true}).fill(user.email);
   await page.getByLabel("Пароль", {exact: true}).fill(user.password);
   await page.getByRole("button", {name: "Войти", exact: true}).click();

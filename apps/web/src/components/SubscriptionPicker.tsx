@@ -20,11 +20,14 @@ const snapshot = () => true;
 const serverSnapshot = () => false;
 const emptySelection:Selection = {full:false,codes:[]};
 
-export function PendingSubscriptionLink() {
+export function PendingSubscriptionLink({org}: {org?:string} = {}) {
   const ready = useSyncExternalStore(subscribe,snapshot,serverSnapshot);
   const draft = ready ? readSelection() : null;
   if (!draft || (!draft.full && !draft.codes.length)) return null;
-  return <p className="public-next"><Link className="button primary" href="/dashboard/team#agent-subscription">Продолжить выбор подписки</Link></p>;
+  return <section className="public-next" aria-label="Сохранённый выбор подписки">
+    <p>{draft.full ? "Выбран тариф «Полный бизнес»" : `Выбрано агентов · ${draft.codes.length}`}</p>
+    <Link className="button primary" href={org ? `/dashboard/team?org=${org}#agent-subscription` : "/pricing"}>Продолжить выбор подписки</Link>
+  </section>;
 }
 
 export function SubscriptionPicker({marketplace,children}:{marketplace:Marketplace;children?:(codes:string[],total:number)=>React.ReactNode}) {

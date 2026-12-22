@@ -4,10 +4,20 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/url"
+	"regexp"
 	"time"
 )
 
+type RegistrationLegal struct {
+	Version string `json:"version"`
+	Terms   string `json:"terms"`
+	Privacy string `json:"privacy"`
+}
+
+var legalVersion = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
 type Auth struct {
+	RegistrationLegal                    RegistrationLegal
 	Origin                               string
 	EmailKey                             []byte
 	CatalogRetentionKey                  []byte
@@ -31,6 +41,12 @@ func LoadAuth(get func(string) string, env string) (Auth, error) {
 	if e != nil || u.Host == "" || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.User != nil || (u.Scheme != "http" && u.Scheme != "https") || (c.Secure && u.Scheme != "https") {
 		return Auth{}, errors.New("PUBLIC_ORIGIN is invalid")
 	}
+	c.RegistrationLegal = RegistrationLegal{Version: get("ABA_REGISTRATION_LEGAL_VERSION"), Terms: get("ABA_REGISTRATION_TERMS_URL"), Privacy: get("ABA_REGISTRATION_PRIVACY_URL")}
+	if legal := c.RegistrationLegal; legal != (RegistrationLegal{}) {
+		if !legalVersion.MatchString(legal.Version) || !legalURL(legal.Terms) || !legalURL(legal.Privacy) {
+			return Auth{}, errors.New("registration documents require a version and two HTTPS URLs")
+		}
+	}
 	c.EmailKey, e = hex.DecodeString(get("AUTH_EMAIL_KEY"))
 	if e != nil || len(c.EmailKey) != 32 {
 		return Auth{}, errors.New("AUTH_EMAIL_KEY must be 32 bytes encoded as hex")
@@ -41,7 +57,7 @@ func LoadAuth(get func(string) string, env string) (Auth, error) {
 			return Auth{}, errors.New("CATALOG_RETENTION_KEY must be 32 bytes encoded as hex")
 		}
 	}
-	c.SMTP, e = loadSMTP(get, c.SMTPAddr, c.Secure)
+	c.SMTP, e = loadSMTP(get, c.SMTPAddr, c.Secure, env == "test")
 	if e != nil {
 		return Auth{}, e
 	}
@@ -69,4 +85,9 @@ func (c Auth) RetentionKey() []byte {
 		return c.CatalogRetentionKey
 	}
 	return c.EmailKey
+}
+
+func legalURL(raw string) bool {
+	u, err := url.Parse(raw)
+	return len(raw) <= 1024 && err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.Path != ""
 }

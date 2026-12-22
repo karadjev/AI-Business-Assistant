@@ -12,7 +12,7 @@ import (
 )
 
 type identityEmail struct {
-	Title, Description, Action, Link string
+	Title, Description, Action, Link, Code string
 }
 
 var identityEmailTemplate = template.Must(template.New("identity").Parse(`<!doctype html>
@@ -24,7 +24,7 @@ var identityEmailTemplate = template.Must(template.New("identity").Parse(`<!doct
 <tr><td style="padding:28px">
 <h1 style="margin:0 0 16px;font-size:28px;line-height:1.2">{{.Title}}</h1>
 <p style="margin:0 0 20px;color:#535363">{{.Description}}</p>
-<p style="margin:0 0 20px"><a href="{{.Link}}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#55458f;color:#fff;text-decoration:none;font-weight:bold">{{.Action}}</a></p>
+{{if .Code}}<p style="margin:0 0 20px;font-size:28px;font-weight:bold;letter-spacing:4px">{{.Code}}</p>{{else}}<p style="margin:0 0 20px"><a href="{{.Link}}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#55458f;color:#fff;text-decoration:none;font-weight:bold">{{.Action}}</a></p>{{end}}
 <p style="margin:0;color:#535363">Если вы не запрашивали это письмо, его можно проигнорировать.</p>
 </td></tr></table></td></tr></table>
 </body></html>`))
@@ -37,6 +37,16 @@ func renderIdentityEmail(from mail.Address, recipient string, msg emailPayload) 
 	if msg.Kind == "password_reset" {
 		copy.Title, copy.Action = "Восстановите доступ", "Задать новый пароль"
 		copy.Description = "Откройте одноразовую ссылку, чтобы задать новый пароль. Ссылка действует 30 минут."
+	}
+	if msg.Kind == "login_code" {
+		if !codePattern.MatchString(msg.Code) {
+			return nil, fmt.Errorf("invalid email login code")
+		}
+		copy = identityEmail{Title: "Код входа в AI Business Assistant", Description: "Введите код на странице входа. Код действует 10 минут. Никому его не сообщайте.", Code: msg.Code}
+	}
+	details := copy.Link
+	if copy.Code != "" {
+		details = copy.Code
 	}
 
 	var body bytes.Buffer
@@ -51,7 +61,7 @@ func renderIdentityEmail(from mail.Address, recipient string, msg emailPayload) 
 		}
 		encoded := quotedprintable.NewWriter(part)
 		if format == "text/plain" {
-			_, err = fmt.Fprintf(encoded, "%s\r\n\r\n%s\r\n\r\n%s\r\n\r\nЕсли вы не запрашивали это письмо, его можно проигнорировать.\r\n", copy.Title, copy.Description, copy.Link)
+			_, err = fmt.Fprintf(encoded, "%s\r\n\r\n%s\r\n\r\n%s\r\n\r\nЕсли вы не запрашивали это письмо, его можно проигнорировать.\r\n", copy.Title, copy.Description, details)
 		} else {
 			err = identityEmailTemplate.Execute(encoded, copy)
 		}

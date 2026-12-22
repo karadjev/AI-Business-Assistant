@@ -28,6 +28,7 @@ export function IdentityForm({kind,organization}: {kind:Kind; organization?:Orga
   const [finished,setFinished] = useState(false);
   const [showPassword,setShowPassword] = useState(false);
   const submitting = useRef(false);
+  const createRequest = useRef<{key:string;body:string}>(null);
   const tokenInput = useRef<HTMLInputElement>(null);
   const outcome = useRef<HTMLHeadingElement>(null);
   const emailInput = useRef<HTMLInputElement>(null);
@@ -62,10 +63,16 @@ export function IdentityForm({kind,organization}: {kind:Kind; organization?:Orga
     setError("");
     setMessage("");
     try {
+      const body = JSON.stringify(data);
+      const headers = new Headers({"Content-Type":"application/json","X-CSRF-Token":csrf()});
+      if (kind === "create") {
+        if (createRequest.current?.body !== body) createRequest.current = {key:crypto.randomUUID(),body};
+        headers.set("X-Idempotency-Key",createRequest.current.key);
+      }
       const response = await fetch(`/api/v1/${endpoint}`, {
         method:kind === "settings" ? "PATCH" : "POST",
-        headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},
-        body:JSON.stringify(data),
+        headers,
+        body,
         signal:AbortSignal.timeout(12000),
       });
       const result:Feedback = response.status === 204 ? {} : await response.json();
@@ -172,7 +179,7 @@ export function IdentityForm({kind,organization}: {kind:Kind; organization?:Orga
     {kind === "reset" && <p className="auth-link"><Link prefetch={false} href="/forgot-password">Запросить новую ссылку</Link></p>}
     {["register","verify","forgot","reset"].includes(kind) && <p className="auth-link"><Link prefetch={false} href="/login">Перейти ко входу</Link></p>}
     {kind === "login" && <div className="auth-link auth-link-list">
-      <Link prefetch={false} href="/register">Зарегистрироваться</Link>
+      <Link prefetch={false} href="/login">Войти по коду</Link>
       <Link prefetch={false} href="/forgot-password">Забыли пароль?</Link>
       <Link prefetch={false} href="/verify-email">Подтвердить email</Link>
     </div>}

@@ -41,3 +41,18 @@ func TestBrevoSMTPConfiguration(t *testing.T) {
 		t.Fatal("readable password file accepted")
 	}
 }
+
+func TestLoopbackMailpitPortIsTestOnly(t *testing.T) {
+	env := map[string]string{"AUTH_EMAIL_KEY": strings.Repeat("01", 32), "PUBLIC_ORIGIN": "https://example.test",
+		"SMTP_MODE": "mailpit", "SMTP_ADDR": "127.0.0.1:31936"}
+	if _, err := LoadAuth(lookup(env), "test"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadAuth(lookup(env), "staging"); err == nil {
+		t.Fatal("staging accepted a test SMTP port")
+	}
+	env["SMTP_ADDR"] = "192.0.2.1:31936"
+	if _, err := LoadAuth(lookup(env), "test"); err == nil {
+		t.Fatal("test accepted non-loopback SMTP")
+	}
+}

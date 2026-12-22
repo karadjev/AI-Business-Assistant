@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/mail"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -16,7 +17,7 @@ type SMTP struct {
 	From       mail.Address
 }
 
-func loadSMTP(get func(string) string, addr string, secure bool) (SMTP, error) {
+func loadSMTP(get func(string) string, addr string, secure, testEnvironment bool) (SMTP, error) {
 	if get("SMTP_PASSWORD") != "" {
 		return SMTP{}, errors.New("SMTP password must use a mounted secret file")
 	}
@@ -27,7 +28,11 @@ func loadSMTP(get func(string) string, addr string, secure bool) (SMTP, error) {
 				return SMTP{}, errors.New("SMTP credentials and sender require starttls mode")
 			}
 		}
-		if addr != "mailpit:1025" && addr != "127.0.0.1:1025" && addr != "localhost:1025" {
+		host, rawPort, err := net.SplitHostPort(addr)
+		port, portErr := strconv.Atoi(rawPort)
+		testSink := testEnvironment && mode == "mailpit" && err == nil && portErr == nil &&
+			net.ParseIP(host).IsLoopback() && port >= 1024 && port <= 65535
+		if !testSink && addr != "mailpit:1025" && addr != "127.0.0.1:1025" && addr != "localhost:1025" {
 			return SMTP{}, errors.New("SMTP_ADDR must use the local dev email sink")
 		}
 		return SMTP{}, nil

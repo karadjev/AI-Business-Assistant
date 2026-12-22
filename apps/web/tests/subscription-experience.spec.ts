@@ -41,7 +41,7 @@ test("public pricing, saved selection, and signed test payment",async({page,requ
   await page.screenshot({path:testInfo.outputPath("pricing-mobile.png"),fullPage:true,animations:"disabled"});
   await page.getByRole("main").getByRole("link",{name:"Зарегистрироваться"}).click();
   await expect(page).toHaveURL(/\/register$/);
-  await page.goto("/login");
+  await page.goto("/login?method=password");
   await page.getByLabel("Email",{exact:true}).fill(fixture.owner.email);
   await page.getByLabel("Пароль",{exact:true}).fill(fixture.owner.password);
   await page.getByRole("button",{name:"Войти",exact:true}).click();

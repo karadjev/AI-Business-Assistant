@@ -3,7 +3,7 @@ import {test,expect,type Page,type Browser} from '@playwright/test';
 import {execFileSync} from 'node:child_process';
 type User={id:string;email:string;password:string};
 test.use({actionTimeout:15000,navigationTimeout:30000});
-async function login(browser:Browser,user:User){const c=await browser.newContext({baseURL:process.env.SMOKE_WEB_URL??"http://web:3000"});const p=await c.newPage();await p.goto('/login');await p.getByLabel('Email',{exact:true}).fill(user.email);await p.getByLabel('Пароль',{exact:true}).fill(user.password);await p.getByRole('button',{name:'Войти',exact:true}).click();await expect(p).toHaveURL(/\/dashboard$/);return p}
+async function login(browser:Browser,user:User){const c=await browser.newContext({baseURL:process.env.SMOKE_WEB_URL??"http://web:3000"});const p=await c.newPage();await p.goto('/login?method=password');await p.getByLabel('Email',{exact:true}).fill(user.email);await p.getByLabel('Пароль',{exact:true}).fill(user.password);await p.getByRole('button',{name:'Войти',exact:true}).click();await expect(p).toHaveURL(/\/dashboard$/);return p}
 async function send(p:Page,path:string,method:string,body:unknown){const csrf=(await p.context().cookies()).find(x=>x.name==='aba_csrf')?.value??'';return p.request.fetch(path,{method,headers:{Origin:new URL(p.url()).origin,'X-CSRF-Token':csrf},data:body})}
 test('current production onboarding: synthetic Excel preview confirmation replay sources and isolation',async({browser},info)=>{
  test.setTimeout(240000);const bin=process.env.ABA_BROWSER_FIXTURE_BIN;test.skip(!bin,'isolated DB fixture required');if(!bin)throw Error('fixture required');

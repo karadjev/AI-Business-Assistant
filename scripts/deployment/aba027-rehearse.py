@@ -53,9 +53,12 @@ def fingerprints(base):
     ordered = {table: "id" for table in ("users", "organizations", "products", "product_variants", "orders", "messages")}
     ordered["inventory"] = "organization_id, variant_id"
     for table, key in ordered.items():
+        row = "to_jsonb(t)"
+        if table == "users":
+            row += " - ARRAY['accepted_legal_version','accepted_legal_at','onboarding_draft','onboarding_revision']"
         cmd = base + ["exec", "-T", "postgres", "psql", "-XqAt", "-U", "postgres", "-d", "aba_stage",
                       "-v", "ON_ERROR_STOP=1", "-c",
-                      f"COPY (SELECT to_jsonb(t)::text FROM platform.{table} t ORDER BY {key}) TO STDOUT"]
+                      f"COPY (SELECT ({row})::text FROM platform.{table} t ORDER BY {key}) TO STDOUT"]
         with tempfile.TemporaryFile() as rows:
             subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=rows, stderr=subprocess.DEVNULL,
                            timeout=180, check=True)
@@ -90,7 +93,7 @@ def start_clone(base, manifest):
                 f"isolated {role} is not healthy or image differs from manifest")
 
 
-def run(manifest_sha, image_sha):
+def run(manifest_sha, image_sha, target_schema=49):
     require(os.geteuid() == 0, "root VNC shell required")
     for key in list(os.environ):
         if key.startswith(("ABA_", "DOCKER_", "COMPOSE_", "PG")):
@@ -101,8 +104,8 @@ def run(manifest_sha, image_sha):
 
     candidate = rehearsal.release_path(HERE.parents[1], manifest_sha)
     target = json.loads((candidate / "manifest.json").read_bytes())
-    require(target["database_schema"] == 49 and target["status"] == "PACKAGE_ONLY_NOT_DEPLOYMENT_GO",
-            "ABA-027 corrected manifest required")
+    require(target["database_schema"] == target_schema and target["status"] == "PACKAGE_ONLY_NOT_DEPLOYMENT_GO",
+            "manifest does not match the requested rehearsal schema")
     for name, expected in target["files"].items():
         file = protected(candidate / name)
         require(file.is_relative_to(candidate) and digest(file) == expected, "package file checksum mismatch")
@@ -145,7 +148,7 @@ def run(manifest_sha, image_sha):
                 original_data = fingerprints(clone)
                 invoke(clone + ["run", "--rm", "--no-deps", "-T", "migrate"], timeout=180)
                 migrated = rehearsal.snapshot(clone)
-                check_schema(migrated, 49)
+                check_schema(migrated, target_schema)
                 require(migrated["forced"] == restored["forced"] + 1 and fingerprints(clone) == original_data,
                         "migration altered protected data or FORCE RLS inventory")
                 rehearsal.rls(clone)
@@ -153,7 +156,7 @@ def run(manifest_sha, image_sha):
                 catalog(clone)
                 invoke(clone + ["down", "-v"], timeout=120)
                 projects.remove(clone)
-                print("Restored production archive, migrated to 49, verified protected data, RLS, API, worker and pricing", flush=True)
+                print(f"Restored production archive, migrated to {target_schema}, verified protected data, RLS, API, worker and pricing", flush=True)
 
                 env = Path(temp) / "rollback.env"
                 clone_env(env, original, secret_dir)
@@ -175,7 +178,7 @@ def run(manifest_sha, image_sha):
         active.check_live(current, current_manifest)
         check_schema(rehearsal.snapshot(active_base), source_schema)
     receipt = {"source_manifest": record["manifest_sha256"], "candidate_manifest": manifest_sha,
-               "source_schema": source_schema, "target_schema": 49, "backup_sha256": check,
+               "source_schema": source_schema, "target_schema": target_schema, "backup_sha256": check,
                "restore": "pass", "rollback": "pass", "api_worker_pricing": "pass"}
     (evidence / "rehearsal.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"PASS rehearsal receipt: {evidence / 'rehearsal.json'}", flush=True)
@@ -185,12 +188,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest_sha256")
     parser.add_argument("images_sha256")
+    parser.add_argument("--target-schema", type=int, choices=(49, 50), default=49)
     args = parser.parse_args()
     if not all(re.fullmatch("[a-f0-9]{64}", part) for part in (args.manifest_sha256, args.images_sha256)):
         parser.error("expected two independently supplied SHA-256 checksums")
     signal.signal(signal.SIGTERM, rehearsal.interrupt)
     try:
-        run(args.manifest_sha256, args.images_sha256)
+        run(args.manifest_sha256, args.images_sha256, args.target_schema)
     except ValueError as exc:
         print(f"FAIL: {exc}", file=sys.stderr)
         return 1

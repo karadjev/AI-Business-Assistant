@@ -12,7 +12,7 @@ test("Auto Parts delegation survives worker restart and returns a verified propo
   test.skip(!fixture || !marker || !origin, "Requires the isolated delegation runner");
   test.setTimeout(90_000);
   const {auto_parts: shop, building_materials: other} = JSON.parse(readFileSync(fixture!, "utf8")) as Record<string, Shop>;
-  await page.goto("/login");
+  await page.goto("/login?method=password");
   await page.getByLabel("Email", {exact: true}).fill(shop.owner.email);
   await page.getByLabel("Пароль", {exact: true}).fill(shop.owner.password);
   await page.getByRole("button", {name: "Войти", exact: true}).click();

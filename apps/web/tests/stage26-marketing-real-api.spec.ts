@@ -32,7 +32,7 @@ test.describe("Stage 2.6 marketing decisions through the real BFF", () => {
       const {auto_parts: shop} = JSON.parse(readFileSync(fixturePath!, "utf8")) as {
         auto_parts: {id: string; owner: {email: string; password: string}};
       };
-      await page.goto("/login");
+      await page.goto("/login?method=password");
       await page.getByLabel("Email", {exact: true}).fill(shop.owner.email);
       await page.getByLabel("Пароль", {exact: true}).fill(shop.owner.password);
       await page.getByRole("button", {name: "Войти", exact: true}).click();

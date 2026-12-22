@@ -608,6 +608,9 @@ ABA-CSV,Синтетический товар,2990,RUB,2
 	t.Run("scoped-telegram-pilot", func(t *testing.T) {
 		checkABA026Pilot(t, ctx, database, admin, identity, owner, foreign)
 		if err := migrate.Run(ctx, dsn, "down"); err != nil {
+			t.Fatal("empty onboarding migration should roll back to schema 49", err)
+		}
+		if err := migrate.Run(ctx, dsn, "down"); err != nil {
 			t.Fatal("worker fix should roll back to schema 48 without changing pilot history", err)
 		}
 		var version int

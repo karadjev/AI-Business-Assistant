@@ -13,3 +13,7 @@ ABA_PRIVATE_SUBNET=10.254.250.0/28
 ABA_PROXY_ADDRESS=10.254.250.10
 # Exact cached tags above are QA candidates, NOT an advisory/security approval.
 # Before VPS GO pin reviewed linux/amd64 images to image digests in a new release.
+# Owner-approved documents for email-code account creation. Leave unset until approved.
+# ABA_REGISTRATION_LEGAL_VERSION=
+# ABA_REGISTRATION_TERMS_URL=
+# ABA_REGISTRATION_PRIVACY_URL=

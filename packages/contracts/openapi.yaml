@@ -212,6 +212,154 @@
         "security": []
       }
     },
+    "/api/v1/auth/email-code": {
+      "post": {
+        "operationId": "requestEmailCode",
+        "summary": "Отправить одноразовый код на email",
+        "responses": {
+          "202": {
+            "description": "Успех"
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "email"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email",
+                    "maxLength": 254
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/email-code/verify": {
+      "post": {
+        "operationId": "verifyEmailCode",
+        "summary": "Подтвердить код и открыть сессию",
+        "responses": {
+          "200": {
+            "description": "Успех"
+          }
+        },
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "email",
+                  "challenge",
+                  "code"
+                ],
+                "properties": {
+                  "email": {
+                    "type": "string",
+                    "format": "email"
+                  },
+                  "challenge": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "code": {
+                    "type": "string",
+                    "pattern": "^[0-9]{6}$"
+                  },
+                  "legal_version": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/registration-options": {
+      "get": {
+        "operationId": "registrationOptions",
+        "summary": "Получить настройки регистрации и действующие ссылки",
+        "responses": {
+          "200": {
+            "description": "Успех"
+          }
+        },
+        "security": []
+      }
+    },
+    "/api/v1/auth/onboarding": {
+      "get": {
+        "operationId": "getAccountOnboarding",
+        "summary": "Получить прогресс настройки своего аккаунта",
+        "responses": {
+          "200": {
+            "description": "Успех"
+          }
+        }
+      },
+      "put": {
+        "operationId": "saveAccountOnboarding",
+        "summary": "Сохранить прогресс с проверкой версии",
+        "responses": {
+          "200": {
+            "description": "Успех"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "description",
+                  "profile",
+                  "status",
+                  "revision"
+                ],
+                "properties": {
+                  "description": {
+                    "type": "string",
+                    "maxLength": 1000
+                  },
+                  "profile": {
+                    "type": "string"
+                  },
+                  "status": {
+                    "type": "string",
+                    "enum": [
+                      "draft",
+                      "skipped",
+                      "confirmed"
+                    ]
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/register": {
       "post": {
         "operationId": "register",
@@ -14714,6 +14862,7 @@
             "minLength": 12,
             "maxLength": 128
           },
+          "legal_version": {"type": "string", "maxLength": 64},
           "display_name": {
             "type": "string",
             "minLength": 1,
@@ -14723,7 +14872,8 @@
         "required": [
           "email",
           "password",
-          "display_name"
+          "display_name",
+          "legal_version"
         ]
       },
       "Login": {

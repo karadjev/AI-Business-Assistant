@@ -16,9 +16,11 @@ import (
 )
 
 type emailPayload struct {
-	To   string
-	Link string
-	Kind string
+	To        string
+	Link      string
+	Kind      string
+	Code      string
+	Challenge string
 }
 
 func (s *Service) DeliverOne(ctx context.Context) (bool, error) {
@@ -37,10 +39,17 @@ func (s *Service) DeliverOne(ctx context.Context) (bool, error) {
 		e = json.Unmarshal(plain, &mail)
 	}
 	if e == nil {
-		e = send(ctx, s.Config.SMTPAddr, s.Config.SMTP, mail)
+		current := true
+		if mail.Kind == "login_code" {
+			e = s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM platform.email_login_challenges
+			 WHERE id=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp() AND attempts<5)`, mail.Challenge).Scan(&current)
+		}
+		if e == nil && current {
+			e = send(ctx, s.Config.SMTPAddr, s.Config.SMTP, mail)
+		}
 	}
 	if e != nil {
-		_, _ = s.Pool.Exec(ctx, `UPDATE platform.email_outbox SET lease_until=NULL,available_at=now()+interval '15 seconds',status=CASE WHEN attempts>=5 THEN 'failed' ELSE 'pending' END WHERE id=$1`, id)
+		_, _ = s.Pool.Exec(ctx, `UPDATE platform.email_outbox SET lease_until=NULL,available_at=now()+interval '15 seconds',status=CASE WHEN attempts>=5 THEN 'failed' ELSE 'pending' END,payload=CASE WHEN $2 AND attempts>=5 THEN '\x'::bytea ELSE payload END WHERE id=$1`, id, mail.Kind == "login_code")
 		return true, errors.New("email delivery failed")
 	}
 	_, e = s.Pool.Exec(ctx, `UPDATE platform.email_outbox SET status='sent',payload='\x'::bytea,lease_until=NULL WHERE id=$1`, id)

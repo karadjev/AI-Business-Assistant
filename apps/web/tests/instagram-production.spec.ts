@@ -8,7 +8,7 @@ test("Instagram unavailable state and mobile layout",async({page},info)=>{
  if(!bin)throw new Error("Fixture binary required");
  const fixture=JSON.parse(execFileSync(bin,["seed"],{encoding:"utf8"})) as {shops:{id:string;owner:{email:string;password:string}}[]};
  const shop=fixture.shops[0];
- await page.goto("/login");
+ await page.goto("/login?method=password");
  await page.getByLabel("Email",{exact:true}).fill(shop.owner.email);
  await page.getByLabel("Пароль",{exact:true}).fill(shop.owner.password);
  await page.getByRole("button",{name:"Войти",exact:true}).click();

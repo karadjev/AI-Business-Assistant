@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"regexp"
@@ -80,13 +82,40 @@ func validate(name, timezone string) error {
 func (s Service) Create(ctx context.Context, session auth.Session, name, timezone string) (Organization, error) {
 	return s.create(ctx, session, name, timezone, false, false)
 }
+func (s Service) CreateWithRequest(ctx context.Context, session auth.Session, name, timezone, requestID string) (Organization, error) {
+	if requestID == "" {
+		return s.Create(ctx, session, name, timezone)
+	}
+	if !ValidID(requestID) {
+		return Organization{}, auth.Failure(422, "VALIDATION_ERROR", "Недействительный идентификатор запроса")
+	}
+	hash := auth.Hash("aba:organization-create:v1:" + session.User.ID + ":" + requestID)
+	hash[6] = (hash[6] & 15) | 80
+	hash[8] = (hash[8] & 63) | 128
+	id := fmt.Sprintf("%x-%x-%x-%x-%x", hash[:4], hash[4:6], hash[6:8], hash[8:10], hash[10:16])
+	result, err := s.create(ctx, session, name, timezone, false, false, id)
+	var duplicate *auth.Error
+	if !errors.As(err, &duplicate) || duplicate.Code != "ORGANIZATION_CREATE_REPLAY" {
+		return result, err
+	}
+	existing, err := s.Get(ctx, session, id)
+	if timezone == "" {
+		timezone = "Europe/Moscow"
+	}
+	if err == nil && existing.Role == "owner" && !existing.IsTest &&
+		existing.Name == strings.TrimSpace(name) && existing.Timezone == timezone {
+		return existing, nil
+	}
+	return Organization{}, auth.Failure(409, "IDEMPOTENCY_CONFLICT", "Запрос создания уже использован")
+}
+
 func (s Service) CreateTest(ctx context.Context, session auth.Session, name string) (Organization, error) {
 	return s.create(ctx, session, name, "Europe/Moscow", true, false)
 }
 func (s Service) CreateCheckoutTest(ctx context.Context, session auth.Session, name string) (Organization, error) {
 	return s.create(ctx, session, name, "Europe/Moscow", true, true)
 }
-func (s Service) create(ctx context.Context, session auth.Session, name, timezone string, test, checkout bool) (Organization, error) {
+func (s Service) create(ctx context.Context, session auth.Session, name, timezone string, test, checkout bool, requestOrg ...string) (Organization, error) {
 	name = strings.TrimSpace(name)
 	if timezone == "" {
 		timezone = "Europe/Moscow"
@@ -95,6 +124,9 @@ func (s Service) create(ctx context.Context, session auth.Session, name, timezon
 		return Organization{}, e
 	}
 	id := auth.UUID()
+	if len(requestOrg) > 0 {
+		id = requestOrg[0]
+	}
 	tx, e := s.transaction(ctx, session, id)
 	if e != nil {
 		return Organization{}, e
@@ -105,6 +137,10 @@ func (s Service) create(ctx context.Context, session auth.Session, name, timezon
 		fn = "platform.create_test_organization"
 	}
 	if _, e = tx.Exec(ctx, `SELECT `+fn+`($1,$2,$3)`, id, name, timezone); e != nil {
+		var pgError *pgconn.PgError
+		if len(requestOrg) > 0 && errors.As(e, &pgError) && pgError.Code == "23505" && pgError.ConstraintName == "organizations_pkey" {
+			return Organization{}, auth.Failure(409, "ORGANIZATION_CREATE_REPLAY", "Запрос создания уже использован")
+		}
 		return Organization{}, auth.Unavailable()
 	}
 	if checkout {

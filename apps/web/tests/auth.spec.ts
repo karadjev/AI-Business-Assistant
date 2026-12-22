@@ -6,11 +6,13 @@ test("регистрация, Mailpit, сессия, организации, XSS
  expect(process.env.SMOKE_WEB_URL).toMatch(/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/);
  const email=`browser-${Date.now()}@example.test`;const password="Synthetic-Browser-Password-123!";const badName='<img src=x onerror="window.__xss=1">';
  await page.addInitScript(()=>{(window as unknown as {__xss:number}).__xss=0;});
- await page.goto("/register");await page.getByLabel("Email",{exact:true}).fill(email);await page.getByLabel("Пароль",{exact:true}).fill(password);await page.getByRole("button",{name:"Зарегистрироваться"}).click();await expect(page.getByRole("heading",{name:"Проверьте почту"})).toBeVisible();
+ const origin=process.env.SMOKE_WEB_URL!;
+ expect((await request.post(origin+"/api/v1/auth/register",{headers:{Origin:origin},
+   data:{email,password,display_name:"Пользователь",legal_version:process.env.ABA_REGISTRATION_LEGAL_VERSION??""}})).status()).toBe(202);
  const mailpit=process.env.TEST_MAILPIT_URL??"http://127.0.0.1:8025";let token="";
  await expect.poll(async()=>{const r=await request.get(mailpit+"/api/v1/messages");const data=await r.json();const message=data.messages.find((m:{To:{Address:string}[]})=>m.To.some(t=>t.Address===email));if(!message)return false;const detail=await (await request.get(mailpit+"/api/v1/message/"+message.ID)).json();token=detail.Text.match(/token=([A-Za-z0-9_-]{43})/)?.[1]??"";return token.length===43;},{timeout:15000}).toBe(true);
  await page.goto(`/verify-email#token=${token}`);await expect(page.getByLabel("Код подтверждения")).toHaveValue(token);await expect(page).toHaveURL(/\/verify-email$/);await page.getByRole("button",{name:"Подтвердить email",exact:true}).click();await expect(page.getByRole("heading",{name:"Email подтверждён"})).toBeVisible();
- await page.goto("/login");await page.getByLabel("Email",{exact:true}).fill(email);await page.getByLabel("Пароль",{exact:true}).fill(password);await page.getByRole("button",{name:"Войти",exact:true}).click();await expect(page).toHaveURL(/\/dashboard$/);await expect(page.getByRole("heading",{name:"Создайте первую организацию"})).toBeVisible();
+ await page.goto("/login?method=password");await page.getByLabel("Email",{exact:true}).fill(email);await page.getByLabel("Пароль",{exact:true}).fill(password);await page.getByRole("button",{name:"Войти",exact:true}).click();await expect(page).toHaveURL(/\/dashboard$/);await expect(page.getByRole("heading",{name:"Создайте первую организацию"})).toBeVisible();
  const cookies=await page.context().cookies();const session=cookies.find(c=>c.name==="aba_session");expect(session?.httpOnly).toBe(true);expect(session?.sameSite).toBe("Lax");expect(await page.evaluate(()=>localStorage.length)).toBe(0);
  await page.reload();await expect(page.getByRole("heading",{name:"Начнём с вашей организации",exact:true})).toBeVisible();
  const headers={Origin:new URL(page.url()).origin,"X-CSRF-Token":cookies.find(c=>c.name==="aba_csrf")?.value??""};

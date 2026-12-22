@@ -67,7 +67,11 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 		return true
 	}
 	register := func(path, method string, protected bool, h func(http.ResponseWriter, *http.Request, auth.Session)) {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		pattern := path
+		if path == "/api/v1/auth/onboarding" {
+			pattern = method + " " + path
+		}
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
 			if r.Method != method {
 				w.Header().Set("Allow", method)
 				writeError(w, r, 405, "METHOD_NOT_ALLOWED", "Method not allowed")
@@ -79,7 +83,7 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 			}
 			if s.Config.EmailActionsDisabled {
 				switch path {
-				case "/api/v1/auth/register", "/api/v1/auth/resend-verification", "/api/v1/auth/verify-email", "/api/v1/auth/password-reset", "/api/v1/auth/password-reset/confirm":
+				case "/api/v1/auth/email-code", "/api/v1/auth/email-code/verify", "/api/v1/auth/register", "/api/v1/auth/resend-verification", "/api/v1/auth/verify-email", "/api/v1/auth/password-reset", "/api/v1/auth/password-reset/confirm":
 					writeError(w, r, 403, "EMAIL_ACTIONS_DISABLED", "Регистрация и восстановление доступа временно недоступны")
 					return
 				}
@@ -114,17 +118,78 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 		}
 		return true
 	}
+	setSession := func(w http.ResponseWriter, loginToken, csrf string) {
+		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: loginToken, Path: "/", HttpOnly: true, Secure: s.Config.Secure, SameSite: http.SameSiteLaxMode, MaxAge: int(s.Config.SessionTTL.Seconds())})
+		http.SetCookie(w, &http.Cookie{Name: "aba_csrf", Value: csrf, Path: "/", Secure: s.Config.Secure, SameSite: http.SameSiteStrictMode, MaxAge: int(s.Config.SessionTTL.Seconds())})
+	}
+	register("/api/v1/auth/email-code", "POST", false, func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+		var in struct {
+			Email string `json:"email"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		id, err := s.RequestEmailCode(r.Context(), in.Email)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		writeJSON(w, 202, map[string]any{"challenge": id, "retry_after": 60})
+	})
+	register("/api/v1/auth/email-code/verify", "POST", false, func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+		var in struct {
+			Email        string `json:"email"`
+			Challenge    string `json:"challenge"`
+			Code         string `json:"code"`
+			LegalVersion string `json:"legal_version"`
+		}
+		if !decode(w, r, &in) || !publicLimit(w, r, "email-code-verify", "all", 40) {
+			return
+		}
+		user, t, c, err := s.VerifyEmailCode(r.Context(), in.Email, in.Challenge, in.Code, in.LegalVersion, token(r))
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		setSession(w, t, c)
+		writeJSON(w, 200, map[string]any{"user": user})
+	})
+	register("/api/v1/auth/registration-options", "GET", false, func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+		writeJSON(w, 200, map[string]any{"email_code_enabled": !s.Config.EmailActionsDisabled, "legal": s.Config.RegistrationLegal})
+	})
+	for _, method := range []string{"GET", "PUT"} {
+		register("/api/v1/auth/onboarding", method, true, func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+			if err := s.Limit(r.Context(), "account-onboarding:"+session.User.ID, 60, time.Minute); err != nil {
+				fail(w, r, err)
+				return
+			}
+			var draft *auth.OnboardingDraft
+			if r.Method == "PUT" {
+				draft = &auth.OnboardingDraft{}
+				if !decode(w, r, draft) {
+					return
+				}
+			}
+			result, err := s.Onboarding(r.Context(), session, draft)
+			if err != nil {
+				fail(w, r, err)
+				return
+			}
+			writeJSON(w, 200, result)
+		})
+	}
 	message := map[string]string{"message": "Если адрес может быть зарегистрирован, письмо с подтверждением будет отправлено. Проверьте почту."}
 	register("/api/v1/auth/register", "POST", false, func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 		var in struct {
-			Email       string `json:"email"`
-			Password    string `json:"password"`
-			DisplayName string `json:"display_name"`
+			Email        string `json:"email"`
+			Password     string `json:"password"`
+			DisplayName  string `json:"display_name"`
+			LegalVersion string `json:"legal_version"`
 		}
 		if !decode(w, r, &in) || !publicLimit(w, r, "register", in.Email, 3) {
 			return
 		}
-		if e := s.Register(r.Context(), in.Email, in.Password, in.DisplayName); e != nil {
+		if e := s.Register(r.Context(), in.Email, in.Password, in.DisplayName, in.LegalVersion); e != nil {
 			fail(w, r, e)
 			return
 		}
@@ -196,8 +261,7 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 			fail(w, r, e)
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: cookieName, Value: t, Path: "/", HttpOnly: true, Secure: s.Config.Secure, SameSite: http.SameSiteLaxMode, MaxAge: int(s.Config.SessionTTL.Seconds())})
-		http.SetCookie(w, &http.Cookie{Name: "aba_csrf", Value: c, Path: "/", Secure: s.Config.Secure, SameSite: http.SameSiteStrictMode, MaxAge: int(s.Config.SessionTTL.Seconds())})
+		setSession(w, t, c)
 		writeJSON(w, 200, map[string]any{"user": user})
 	})
 	register("/api/v1/auth/me", "GET", true, func(w http.ResponseWriter, r *http.Request, session auth.Session) {
@@ -243,7 +307,7 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 			fail(w, r, e)
 			return
 		}
-		o, e := orgs.Create(r.Context(), session, in.Name, in.Timezone)
+		o, e := orgs.CreateWithRequest(r.Context(), session, in.Name, in.Timezone, r.Header.Get("X-Idempotency-Key"))
 		if e != nil {
 			fail(w, r, e)
 			return

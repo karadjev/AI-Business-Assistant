@@ -4,7 +4,7 @@ import {promisify} from 'node:util';
 import {randomUUID} from 'node:crypto';
 type User={id:string;email:string;password:string};
 type Fixture={org:string;owner:User;staff:User;member:User;variant:string;run:string};
-async function login(browser:Browser,u:User){const c=await browser.newContext({baseURL:process.env.SMOKE_WEB_URL??'http://web:3000'});const p=await c.newPage();await p.goto('/login');await p.getByLabel('Email',{exact:true}).fill(u.email);await p.getByLabel('Пароль',{exact:true}).fill(u.password);await p.getByRole('button',{name:'Войти',exact:true}).click();await expect(p).toHaveURL(/\/dashboard$/);return p}
+async function login(browser:Browser,u:User){const c=await browser.newContext({baseURL:process.env.SMOKE_WEB_URL??'http://web:3000'});const p=await c.newPage();await p.goto('/login?method=password');await p.getByLabel('Email',{exact:true}).fill(u.email);await p.getByLabel('Пароль',{exact:true}).fill(u.password);await p.getByRole('button',{name:'Войти',exact:true}).click();await expect(p).toHaveURL(/\/dashboard$/);return p}
 for(const channel of ['telegram','whatsapp'] as const){
  test(`current production demo walkthrough: ${channel} consent staff isolation desktop mobile`,async({browser},info)=>{
   test.setTimeout(900000);const bin=process.env.ABA_BROWSER_FIXTURE_BIN;if(!bin)throw Error('isolated fixture required');const run=randomUUID();

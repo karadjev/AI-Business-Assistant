@@ -31,7 +31,7 @@ test("мобильная навигация открывает доступны�
   const member=await browser.newContext({baseURL,viewport:{width:360,height:800},colorScheme:"light"});
   async function signIn(context:typeof owner,user:User) {
     const page=await context.newPage();
-    await page.goto("/login");
+    await page.goto("/login?method=password");
     await page.getByLabel("Email",{exact:true}).fill(user.email);
     await page.getByLabel("Пароль",{exact:true}).fill(user.password);
     await page.getByRole("button",{name:"Войти",exact:true}).click();

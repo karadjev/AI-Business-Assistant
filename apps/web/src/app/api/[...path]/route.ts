@@ -70,6 +70,9 @@ function catalogMethods(path:string):string[]|undefined{
 }
 import {apiBaseURL} from "@/lib/config";
 const allowed=new Map([
+ ["v1/auth/email-code",["POST"]],["v1/auth/email-code/verify",["POST"]],
+ ["v1/auth/onboarding",["GET","PUT"]],
+
  ["v1/auth/register",["POST"]],["v1/auth/login",["POST"]],["v1/auth/logout",["POST"]],
  ["v1/auth/verify-email",["POST"]],["v1/auth/resend-verification",["POST"]],["v1/auth/me",["GET"]],
  ["v1/auth/password-reset",["POST"]],["v1/auth/password-reset/confirm",["POST"]],

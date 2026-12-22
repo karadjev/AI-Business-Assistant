@@ -8,7 +8,7 @@ type Shop = {id: string; conversation: string; owner: {email: string; password: 
 type ServiceShop = Shop & {offering: string; resource: string; slots: {staff: {starts_at: string}}};
 
 async function openWorkflow(page: Page, shop: Shop) {
-  await page.goto("/login");
+  await page.goto("/login?method=password");
   await page.getByLabel("Email", {exact: true}).fill(shop.owner.email);
   await page.getByLabel("Пароль", {exact: true}).fill(shop.owner.password);
   await page.getByRole("button", {name: "Войти", exact: true}).click();

@@ -1,0 +1,369 @@
+//go:build integration
+
+package integration
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"regexp"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
+	httpapi "github.com/karadjev/AI-Business-Assistant/apps/api/internal/http"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/db"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/migrate"
+)
+
+func TestEmailCodeAndOnboarding(t *testing.T) {
+	if os.Getenv("ABA_TEST_EMAIL_CODE") != "1" {
+		t.Skip("requires isolated email code runner and Mailpit")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	dsn := testDSN(t, "ABA_TEST_MIGRATION_DATABASE_URL", "aba_migrator")
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(context.Background())
+	var safe bool
+	if err = admin.QueryRow(ctx, `SELECT marker='aba-synthetic-isolated' AND NOT EXISTS(
+		SELECT 1 FROM information_schema.tables WHERE table_schema='platform' AND table_name<>'test_safety')
+		FROM platform.test_safety WHERE singleton`).Scan(&safe); err != nil || !safe {
+		t.Fatal("fresh isolated DB required")
+	}
+	if err = migrate.Run(ctx, dsn, "up"); err != nil {
+		t.Fatal(err)
+	}
+	database, err := db.Open(ctx, testDSN(t, "ABA_TEST_DATABASE_URL", "aba_app"), 5, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	cfg := config.Auth{Origin: "http://127.0.0.1:3000", Secure: true, EmailKey: bytes.Repeat([]byte{25}, 32),
+		SMTPAddr: os.Getenv("TEST_SMTP_ADDR"), SessionTTL: time.Hour, IdleTTL: time.Hour,
+		RegistrationLegal: config.RegistrationLegal{Version: "synthetic-v1", Terms: "https://example.test/terms", Privacy: "https://example.test/privacy"}}
+	service := auth.New(database.Pool, cfg)
+	handler := httpapi.NewHandler(database, slog.New(slog.NewTextHandler(io.Discard, nil)), 5*time.Second, 16384, service)
+	sink := os.Getenv("TEST_MAILPIT_URL")
+	if !regexp.MustCompile(`^127\.0\.0\.1:[0-9]+$`).MatchString(cfg.SMTPAddr) ||
+		!regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]+$`).MatchString(sink) {
+		t.Fatal("requires a loopback test mail sink")
+	}
+	client := &http.Client{Timeout: 3 * time.Second}
+	mailCode := func(email string) string {
+		t.Helper()
+		if sent, err := service.DeliverOne(ctx); err != nil || !sent {
+			t.Fatal("test mail delivery", err)
+		}
+		var ids struct {
+			Messages []struct {
+				ID string
+				To []struct{ Address string }
+			}
+		}
+		read := func(path string, result any) {
+			t.Helper()
+			resp, err := client.Get(sink + path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			if resp.StatusCode != 200 {
+				t.Fatal("mail sink", resp.StatusCode)
+			}
+			if err = json.NewDecoder(resp.Body).Decode(result); err != nil {
+				t.Fatal(err)
+			}
+		}
+		read("/api/v1/messages", &ids)
+		for _, message := range ids.Messages {
+			if len(message.To) != 1 || message.To[0].Address != email {
+				continue
+			}
+			var detail struct{ Text string }
+			read("/api/v1/message/"+message.ID, &detail)
+			if code := regexp.MustCompile(`\b[0-9]{6}\b`).FindString(detail.Text); code != "" {
+				return code
+			}
+		}
+		t.Fatal("synthetic code missing")
+		return ""
+	}
+	checkError := func(err error, code string) {
+		t.Helper()
+		var failure *auth.Error
+		if !errors.As(err, &failure) || failure.Code != code {
+			t.Fatalf("wanted %s, got %v", code, err)
+		}
+	}
+	request := func(method, path string, body any, token, csrf, origin string) *httptest.ResponseRecorder {
+		t.Helper()
+		encoded, _ := json.Marshal(body)
+		r := httptest.NewRequest(method, "/api/v1/"+path, bytes.NewReader(encoded))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("X-CSRF-Token", csrf)
+		r.Header.Set("Origin", origin)
+		if token != "" {
+			r.AddCookie(&http.Cookie{Name: "__Host-aba_session", Value: token})
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+	email := "new-code@example.test"
+	if w := request("POST", "auth/email-code", map[string]string{"email": email}, "", "", "https://different.invalid"); w.Code != 403 {
+		t.Fatal("cross-origin admitted", w.Code)
+	}
+	type outcome struct {
+		id  string
+		err error
+	}
+	issued := make(chan outcome, 2)
+	var group sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			id, err := service.RequestEmailCode(ctx, email)
+			issued <- outcome{id, err}
+		}()
+	}
+	group.Wait()
+	close(issued)
+	var id string
+	for receipt := range issued {
+		if receipt.err != nil {
+			checkError(receipt.err, "RATE_LIMITED")
+			continue
+		}
+		if id != "" {
+			t.Fatal("duplicate issue")
+		}
+		id = receipt.id
+	}
+	if id == "" {
+		t.Fatal("missing challenge")
+	}
+	code := mailCode(email)
+	wrong := "000000"
+	if code == wrong {
+		wrong = "111111"
+	}
+	_, _, _, err = service.VerifyEmailCode(ctx, email, id, wrong, "synthetic-v1", "")
+	checkError(err, "INVALID_EMAIL_CODE")
+	_, _, _, err = service.VerifyEmailCode(ctx, email, id, code, "obsolete", "")
+	checkError(err, "LEGAL_ACCEPTANCE_REQUIRED")
+	confirmed := make(chan outcome, 2)
+	var tokens [2]string
+	for i := range tokens {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			_, token, csrf, err := service.VerifyEmailCode(ctx, email, id, code, "synthetic-v1", "")
+			tokens[i] = csrf
+			confirmed <- outcome{token, err}
+		}()
+	}
+	group.Wait()
+	close(confirmed)
+	var token string
+	for result := range confirmed {
+		if result.err != nil {
+			checkError(result.err, "INVALID_EMAIL_CODE")
+			continue
+		}
+		if token != "" {
+			t.Fatal("replayed challenge issued a session")
+		}
+		token = result.id
+	}
+	if token == "" {
+		t.Fatal("valid code did not issue a session")
+	}
+	var n int
+	if err = admin.QueryRow(ctx, `SELECT count(*) FROM platform.users WHERE email=$1 AND accepted_legal_at IS NOT NULL AND accepted_legal_version='synthetic-v1'`, email).Scan(&n); err != nil || n != 1 {
+		t.Fatal("account or legal receipt count", n, err)
+	}
+	csrf := tokens[0] + tokens[1]
+
+	legacyEmail := "existing-code@example.test"
+	legacyPassword := "Synthetic-Existing-Password-123!"
+	if _, err = admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at)
+	 VALUES($1,$2,$3,'Existing',now())`, auth.UUID(), legacyEmail, auth.PasswordHash(legacyPassword)); err != nil {
+		t.Fatal(err)
+	}
+	_, oldSession, _, err := service.Login(ctx, legacyEmail, legacyPassword, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyID, err := service.RequestEmailCode(ctx, legacyEmail)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyCode := mailCode(legacyEmail)
+	payload := map[string]string{"email": legacyEmail, "challenge": legacyID, "code": legacyCode, "legal_version": ""}
+	w := request("POST", "auth/email-code/verify", payload, oldSession, "", cfg.Origin)
+	if w.Code != 200 {
+		t.Fatalf("existing code login %d", w.Code)
+	}
+	var other string
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.Name == "__Host-aba_session" && cookie.HttpOnly && cookie.Secure && cookie.SameSite == http.SameSiteLaxMode {
+			other = cookie.Value
+		}
+	}
+	if other == "" {
+		t.Fatal("secure session absent")
+	}
+	if _, err = service.Authenticate(ctx, oldSession); err == nil {
+		t.Fatal("old session survived rotation")
+	}
+	if _, _, _, err = service.Login(ctx, legacyEmail, legacyPassword, ""); err != nil {
+		t.Fatal("existing password no longer works", err)
+	}
+
+	draft := auth.OnboardingDraft{Description: "Магазин электроники", Status: "draft"}
+	if w = request("PUT", "auth/onboarding", draft, token, "", cfg.Origin); w.Code != 403 {
+		t.Fatal("onboarding CSRF", w.Code)
+	}
+	if w = request("PUT", "auth/onboarding", draft, token, csrf, cfg.Origin); w.Code != 200 {
+		t.Fatal("onboarding save", w.Code, w.Body.String())
+	}
+	if w = request("PUT", "auth/onboarding", draft, token, csrf, cfg.Origin); w.Code != 409 {
+		t.Fatal("stale draft accepted", w.Code)
+	}
+	if w = request("GET", "auth/onboarding", nil, other, "", ""); w.Code != 200 || bytes.Contains(w.Body.Bytes(), []byte(draft.Description)) {
+		t.Fatal("another user read the draft", w.Code)
+	}
+	draft.Revision = 1
+	draft.Status = "skipped"
+	if w = request("PUT", "auth/onboarding", draft, token, csrf, cfg.Origin); w.Code != 200 {
+		t.Fatal("skip", w.Code)
+	}
+	if w = request("GET", "auth/onboarding", nil, token, "", ""); w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte(draft.Description)) {
+		t.Fatal("resume", w.Code)
+	}
+	draft.Revision = 2
+	draft.Status = "confirmed"
+	draft.Profile = "electronics"
+	if w = request("PUT", "auth/onboarding", draft, token, csrf, cfg.Origin); w.Code != 200 {
+		t.Fatal("confirmation", w.Code)
+	}
+
+	t.Run("legacy-unverified-password", func(t *testing.T) {
+		email := "unverified-code@example.test"
+		if _, err := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name)
+		 VALUES($1,$2,$3,'Unverified')`, auth.UUID(), email, auth.PasswordHash(legacyPassword)); err != nil {
+			t.Fatal(err)
+		}
+		id, err := service.RequestEmailCode(ctx, email)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, err = service.VerifyEmailCode(ctx, email, id, mailCode(email), "synthetic-v1", ""); err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, err = service.Login(ctx, email, legacyPassword, "")
+		checkError(err, "INVALID_CREDENTIALS")
+	})
+	t.Run("organization-create-idempotency", func(t *testing.T) {
+		session, err := service.Authenticate(ctx, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		orgs := organizations.Service{Pool: database.Pool}
+		key := auth.UUID()
+		out := make(chan outcome, 2)
+		for i := 0; i < 2; i++ {
+			group.Add(1)
+			go func() {
+				defer group.Done()
+				org, e := orgs.CreateWithRequest(ctx, session, "Synthetic organization", "Europe/Moscow", key)
+				out <- outcome{org.ID, e}
+			}()
+		}
+		group.Wait()
+		close(out)
+		var found string
+		for result := range out {
+			if result.err != nil || result.id == "" || (found != "" && found != result.id) {
+				t.Fatal("duplicate organization", result)
+			}
+			found = result.id
+		}
+		items, err := orgs.List(ctx, session)
+		if err != nil || len(items) != 1 || items[0].ID != found {
+			t.Fatal("unexpected organizations", err)
+		}
+		otherSession, err := service.Authenticate(ctx, other)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = orgs.Get(ctx, otherSession, found); err == nil {
+			t.Fatal("foreign organization visible")
+		}
+		_, err = orgs.CreateWithRequest(ctx, session, "Different input", "Europe/Moscow", key)
+		checkError(err, "IDEMPOTENCY_CONFLICT")
+	})
+
+	for _, mode := range []string{"expiry", "resend", "attempts"} {
+		t.Run(mode, func(t *testing.T) {
+			address := mode + "@example.test"
+			challenge, err := service.RequestEmailCode(ctx, address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			code := mailCode(address)
+			verify := func(challenge, value string) error {
+				_, _, _, e := service.VerifyEmailCode(ctx, address, challenge, value, "synthetic-v1", "")
+				return e
+			}
+			switch mode {
+			case "expiry":
+				_, err = admin.Exec(ctx, `UPDATE platform.email_login_challenges SET expires_at=now()-interval '1 second' WHERE id=$1`, challenge)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkError(verify(challenge, code), "INVALID_EMAIL_CODE")
+			case "resend":
+				if _, err = admin.Exec(ctx, `UPDATE platform.email_login_challenges SET sent_at=now()-interval '61 seconds' WHERE id=$1`, challenge); err != nil {
+					t.Fatal(err)
+				}
+				next, err := service.RequestEmailCode(ctx, address)
+				if err != nil || next == challenge {
+					t.Fatal("replacement challenge missing", err)
+				}
+				fresh := mailCode(address)
+				checkError(verify(challenge, code), "INVALID_EMAIL_CODE")
+				if err = verify(next, fresh); err != nil {
+					t.Fatal(err)
+				}
+			case "attempts":
+				wrong := "000000"
+				if code == wrong {
+					wrong = "111111"
+				}
+				for i := 0; i < 5; i++ {
+					checkError(verify(challenge, wrong), "INVALID_EMAIL_CODE")
+				}
+				checkError(verify(challenge, code), "INVALID_EMAIL_CODE")
+			}
+		})
+	}
+	if err = migrate.Run(ctx, dsn, "down"); err == nil {
+		t.Fatal("rollback would discard recorded acceptance")
+	}
+}

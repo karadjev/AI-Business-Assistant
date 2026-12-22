@@ -6,7 +6,7 @@ type Shop={id:string;owner:User;variant:string;price:number;name:string};
 type Delivery={id:string;status:string;provider_id?:string;payload:{text?:string;actions?:{id:string}[];reply_markup?:{inline_keyboard:{callback_data:string}[][]}}};
 type Conversation={id:string;channel:string;control_mode:string};
 type Order={id:string;source:string;status:string};
-async function login(browser:Browser,user:User){const context=await browser.newContext({baseURL:process.env.SMOKE_WEB_URL??"http://web:3000"});const page=await context.newPage();await page.goto('/login');await page.getByLabel('Email',{exact:true}).fill(user.email);await page.getByLabel('Пароль',{exact:true}).fill(user.password);await page.getByRole('button',{name:'Войти',exact:true}).click();await expect(page).toHaveURL(/\/dashboard$/);return page;}
+async function login(browser:Browser,user:User){const context=await browser.newContext({baseURL:process.env.SMOKE_WEB_URL??"http://web:3000"});const page=await context.newPage();await page.goto('/login?method=password');await page.getByLabel('Email',{exact:true}).fill(user.email);await page.getByLabel('Пароль',{exact:true}).fill(user.password);await page.getByRole('button',{name:'Войти',exact:true}).click();await expect(page).toHaveURL(/\/dashboard$/);return page;}
 async function post(page:Page,path:string,body:unknown){const csrf=(await page.context().cookies()).find(c=>c.name==='aba_csrf')?.value??'';return page.request.post(path,{headers:{Origin:new URL(page.url()).origin,'X-CSRF-Token':csrf},data:body});}
 test.use({actionTimeout:15000,navigationTimeout:30000});
 test('current production: three shops, Telegram and WhatsApp, consent/staff reserve, handoff/window/status/isolation',async({browser},info)=>{

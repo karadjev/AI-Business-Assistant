@@ -5,7 +5,7 @@ import {friendlyName,displayDate} from "../src/lib/presentation";
 type User={email:string;password:string};
 type Fixture={org:string;staff:User;owner:User;member:User};
 async function login(browser:Browser,user:User) {
- const ctx=await browser.newContext();const p=await ctx.newPage();await p.goto('/login');
+ const ctx=await browser.newContext();const p=await ctx.newPage();await p.goto('/login?method=password');
  await p.getByLabel('Email',{exact:true}).fill(user.email);await p.getByLabel('Пароль',{exact:true}).fill(user.password);await p.getByRole('button',{name:'Войти',exact:true}).click();await expect(p).toHaveURL(/\/dashboard/);return p;
 }
 test('presentation: missing/technical names and invalid date data stay readable',()=>{

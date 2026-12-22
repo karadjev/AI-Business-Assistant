@@ -7,7 +7,7 @@ test("мобильный кабинет объясняет пустые сост
   test.skip(!fixture, "Нужен изолированный синтетический стенд");
   const {org,owner} = JSON.parse(execFileSync(fixture!,["demo",randomUUID()],{encoding:"utf8"}));
   await page.setViewportSize({width:390,height:844});
-  await page.goto("/login");
+  await page.goto("/login?method=password");
   await page.getByLabel("Email",{exact:true}).fill(owner.email);
   await page.getByLabel("Пароль",{exact:true}).fill(owner.password);
   await page.getByRole("button",{name:"Войти",exact:true}).click();
