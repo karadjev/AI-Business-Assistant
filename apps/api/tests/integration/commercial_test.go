@@ -607,8 +607,18 @@ ABA-CSV,Синтетический товар,2990,RUB,2
 	})
 	t.Run("scoped-telegram-pilot", func(t *testing.T) {
 		checkABA026Pilot(t, ctx, database, admin, identity, owner, foreign)
+		if err := migrate.Run(ctx, dsn, "down"); err != nil {
+			t.Fatal("worker fix should roll back to schema 48 without changing pilot history", err)
+		}
+		var version int
+		if err := admin.QueryRow(ctx, `SELECT version FROM platform.service_metadata WHERE singleton`).Scan(&version); err != nil || version != 48 {
+			t.Fatalf("pilot rollback must start at schema 48: version=%d err=%v", version, err)
+		}
 		if err := migrate.Run(ctx, dsn, "down"); err == nil {
 			t.Fatal("rollback must preserve pilot history")
+		}
+		if err := migrate.Run(ctx, dsn, "up"); err != nil {
+			t.Fatal("restore latest schema before the readiness check", err)
 		}
 	})
 	if _, err := admin.Exec(ctx, "ALTER TABLE platform.agent_invoices DISABLE ROW LEVEL SECURITY"); err != nil {

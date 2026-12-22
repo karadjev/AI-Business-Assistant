@@ -88,6 +88,25 @@ func TestDatabaseAndMigrations(t *testing.T) {
 	if _, e = database.Pool.Exec(ctx, `CREATE TABLE platform.forbidden (id integer)`); e == nil {
 		t.Fatal("runtime can perform DDL")
 	}
+	for _, step := range []struct {
+		version int
+		name    string
+	}{
+		{48, "telegram worker test organization"},
+		{47, "telegram customer pilot"},
+		{46, "full business subscription"},
+	} {
+		if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
+			t.Fatalf("%s schema down: %v", step.name, e)
+		}
+		var metadata, goose int
+		if e = conn.QueryRow(ctx, `SELECT version,
+			(SELECT max(version_id) FROM platform.goose_db_version WHERE is_applied)
+			FROM platform.service_metadata WHERE singleton`).Scan(&metadata, &goose); e != nil ||
+			metadata != step.version || goose != step.version {
+			t.Fatalf("%s rollback: metadata=%d goose=%d want=%d err=%v", step.name, metadata, goose, step.version, e)
+		}
+	}
 	if e = migrate.Run(ctx, migrationDSN, "down"); e != nil {
 		t.Fatal("subscription and language admission schema down", e)
 	}

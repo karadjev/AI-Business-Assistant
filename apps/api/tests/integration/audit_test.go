@@ -367,7 +367,7 @@ func testAuditRLS(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Con
 		t.Fatal(e)
 	}
 	// Newly added tables must pass the same outsider and tenant-substitution probes.
-	if len(tables) != 84 {
+	if len(tables) != 85 {
 		t.Fatalf("tenant inventory changed: got %d; audit all new tables", len(tables))
 	}
 	// The general regression keeps conversational routing disabled to preserve its
@@ -379,7 +379,19 @@ func testAuditRLS(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Con
 	if err != nil || execTag.RowsAffected() != 1 {
 		t.Fatalf("conversation routing RLS fixture: %v", err)
 	}
-	expectedTenantTables := map[string]bool{"instagram_connections": false, "instagram_oauth_states": false, "conversation_routes": false, "knowledge_entries": false, "installment_demo_inquiries": false}
+	var pilotOrg string
+	if err = admin.QueryRow(ctx, `INSERT INTO platform.customer_pilot_admission(organization_id,agent_id,channel,expires_at)
+		SELECT organization_id,'customer','telegram',now()-interval '1 hour' FROM platform.organization_members
+		WHERE organization_id<>$1 AND role='owner' ORDER BY organization_id LIMIT 1 RETURNING organization_id`,
+		outsider.OrganizationID).Scan(&pilotOrg); err != nil {
+		t.Fatal("disabled Telegram pilot RLS fixture", err)
+	}
+	defer func() {
+		if _, err := admin.Exec(ctx, `DELETE FROM platform.customer_pilot_admission WHERE organization_id=$1`, pilotOrg); err != nil {
+			t.Error("remove Telegram pilot RLS fixture", err)
+		}
+	}()
+	expectedTenantTables := map[string]bool{"instagram_connections": false, "instagram_oauth_states": false, "conversation_routes": false, "knowledge_entries": false, "installment_demo_inquiries": false, "customer_pilot_admission": false}
 	for _, v := range tables {
 		if _, exists := expectedTenantTables[v.name]; exists {
 			expectedTenantTables[v.name] = true

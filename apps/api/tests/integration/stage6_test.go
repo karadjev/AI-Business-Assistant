@@ -157,23 +157,40 @@ func testStage6(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Conte
 		t.Fatal("duplicate inbox")
 	}
 	// Two workers may race; only one can claim this update.
-	results := make(chan error, 2)
+	type claimResult struct {
+		claimed bool
+		err     error
+	}
+	results := make(chan claimResult, 2)
 	var wg sync.WaitGroup
 	for i := 0; i < 2; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); _, e := tg.ProcessOne(ctx); results <- e }()
+		go func() {
+			defer wg.Done()
+			claimed, err := tg.ProcessOne(ctx)
+			results <- claimResult{claimed, err}
+		}()
 	}
 	wg.Wait()
 	close(results)
-	for e := range results {
-		if e != nil {
-			t.Fatal("worker", e)
+	claims := 0
+	for result := range results {
+		if result.err != nil {
+			t.Fatal("worker", result.err)
+		}
+		if result.claimed {
+			claims++
 		}
 	}
+	if claims != 1 {
+		t.Fatalf("Telegram worker claims = %d, want 1", claims)
+	}
 	var conv string
-	_ = admin.QueryRow(ctx, `SELECT conversation_id FROM platform.telegram_principals WHERE integration_id=$1`, ia).Scan(&conv)
-	if conv == "" {
-		t.Fatal("principal missing")
+	var isTest bool
+	if e = admin.QueryRow(ctx, `SELECT p.conversation_id,c.is_test FROM platform.telegram_principals p
+		JOIN platform.conversations c ON c.organization_id=p.organization_id AND c.id=p.conversation_id
+		WHERE p.integration_id=$1`, ia).Scan(&conv, &isTest); e != nil || conv == "" || !isTest {
+		t.Fatalf("test Telegram principal or conversation missing: %v", e)
 	}
 	var content string
 	if e = admin.QueryRow(ctx, `SELECT payload->>'text' FROM platform.telegram_outbox WHERE conversation_id=$1 ORDER BY created_at LIMIT 1`, conv).Scan(&content); e != nil || !strings.Contains(content, "MOCK") || !strings.Contains(content, "1500.99") {
