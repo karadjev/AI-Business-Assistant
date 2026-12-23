@@ -154,6 +154,9 @@ def run(manifest_sha, image_sha, target_schema=49):
                 rehearsal.rls(clone)
                 start_clone(clone, target)
                 catalog(clone)
+                if target_schema == 51:
+                    from legal_rehearsal import check
+                    check(sys.modules[__name__], clone)
                 invoke(clone + ["down", "-v"], timeout=120)
                 projects.remove(clone)
                 print(f"Restored production archive, migrated to {target_schema}, verified protected data, RLS, API, worker and pricing", flush=True)
@@ -188,7 +191,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest_sha256")
     parser.add_argument("images_sha256")
-    parser.add_argument("--target-schema", type=int, choices=(49, 50), default=49)
+    parser.add_argument("--target-schema", type=int, choices=(49, 50, 51), default=49)
     args = parser.parse_args()
     if not all(re.fullmatch("[a-f0-9]{64}", part) for part in (args.manifest_sha256, args.images_sha256)):
         parser.error("expected two independently supplied SHA-256 checksums")

@@ -32,7 +32,7 @@ func (s *Service) emailCodeMAC(purpose string, parts ...string) []byte {
 	return mac.Sum(nil)
 }
 
-func (s *Service) RequestEmailCode(ctx context.Context, address string) (string, error) {
+func (s *Service) RequestEmailCode(ctx context.Context, address string, consentVersion ...string) (string, error) {
 	email, err := Email(address)
 	if err != nil {
 		return "", err
@@ -40,13 +40,45 @@ func (s *Service) RequestEmailCode(ctx context.Context, address string) (string,
 	if len(s.Config.EmailKey) != 32 || s.Config.EmailActionsDisabled {
 		return "", Unavailable()
 	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return "", Unavailable()
+	}
+	defer tx.Rollback(ctx)
+	edition, err := lockedEdition(ctx, tx)
+	if err != nil {
+		return "", err
+	}
+	consent := ""
+	if len(consentVersion) == 1 {
+		consent = consentVersion[0]
+	}
+	existingOnly := edition.Version == "" || (edition.ConsentRequired && consent != edition.Version)
+	if existingOnly {
+		var exists bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM platform.users WHERE email=$1 AND email_verified_at IS NOT NULL)", email).Scan(&exists); err != nil {
+			return "", Unavailable()
+		}
+		if !exists {
+			return UUID(), nil
+		}
+	}
 	key := s.emailCodeMAC("address", email)
 	for _, limit := range []struct {
 		stem   string
 		max    int
 		period time.Duration
 	}{{"global", 90, time.Minute}, {fmt.Sprintf("address:%x", key), 5, time.Hour}} {
-		if err = s.Limit(ctx, "email-code:send:"+limit.stem, limit.max, limit.period); err != nil {
+		if err = limitRow(ctx, tx, "email-code:send:"+limit.stem, limit.max, limit.period); err != nil {
+			var limited *Error
+			if errors.As(err, &limited) && limited.Status == 429 {
+				if commitErr := tx.Commit(ctx); commitErr != nil {
+					return "", Unavailable()
+				}
+				if existingOnly {
+					return UUID(), nil
+				}
+			}
 			return "", err
 		}
 	}
@@ -55,19 +87,23 @@ func (s *Service) RequestEmailCode(ctx context.Context, address string) (string,
 		return "", Unavailable()
 	}
 	code, id := fmt.Sprintf("%06d", number.Int64()), UUID()
-	tx, err := s.Pool.Begin(ctx)
-	if err != nil {
-		return "", Unavailable()
+	if consent != edition.Version {
+		consent = ""
 	}
-	defer tx.Rollback(ctx)
 	var inserted string
-	err = tx.QueryRow(ctx, `INSERT INTO platform.email_login_challenges(address_key,id,code_mac,sent_at,expires_at)
-	 VALUES($1,$2,$3,now(),now()+make_interval(secs=>$4))
+	err = tx.QueryRow(ctx, `INSERT INTO platform.email_login_challenges(address_key,id,code_mac,sent_at,expires_at,consent_version)
+	 VALUES($1,$2,$3,now(),now()+make_interval(secs=>$4),NULLIF($6,''))
 	 ON CONFLICT(address_key) DO UPDATE SET id=excluded.id,code_mac=excluded.code_mac,sent_at=excluded.sent_at,
-	 expires_at=excluded.expires_at,attempts=0,consumed_at=NULL
+	 expires_at=excluded.expires_at,consent_version=excluded.consent_version,attempts=0,consumed_at=NULL
 	 WHERE platform.email_login_challenges.sent_at<=now()-make_interval(secs=>$5) RETURNING id`,
-		key, id, s.emailCodeMAC("code", id, code), emailCodeTTL.Seconds(), emailCodeCooldown.Seconds()).Scan(&inserted)
+		key, id, s.emailCodeMAC("code", id, code), emailCodeTTL.Seconds(), emailCodeCooldown.Seconds(), consent).Scan(&inserted)
 	if errors.Is(err, pgx.ErrNoRows) {
+		if commitErr := tx.Commit(ctx); commitErr != nil {
+			return "", Unavailable()
+		}
+		if existingOnly {
+			return UUID(), nil
+		}
 		return "", Failure(429, "RATE_LIMITED", "Запросить новый код можно через минуту")
 	}
 	if err != nil {
@@ -113,10 +149,15 @@ func (s *Service) VerifyEmailCode(ctx context.Context, address, id, code, legalV
 		return User{}, "", "", Unavailable()
 	}
 	defer tx.Rollback(ctx)
+	legal, readErr := lockedEdition(ctx, tx)
+	if readErr != nil {
+		return User{}, "", "", readErr
+	}
 	var stored []byte
+	var consent string
 	err = tx.QueryRow(ctx, `UPDATE platform.email_login_challenges SET attempts=attempts+1
 	 WHERE address_key=$1 AND id=$2 AND expires_at>clock_timestamp() AND consumed_at IS NULL
-	 AND attempts<$3 RETURNING code_mac`, key, id, maxEmailCodeAttempts).Scan(&stored)
+	 AND attempts<$3 RETURNING code_mac,coalesce(consent_version,'')`, key, id, maxEmailCodeAttempts).Scan(&stored, &consent)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, "", "", invalid
 	}
@@ -134,11 +175,10 @@ func (s *Service) VerifyEmailCode(ctx context.Context, address, id, code, legalV
 	err = tx.QueryRow(ctx, `SELECT id,email,display_name FROM platform.users
 	 WHERE email=$1 AND email_verified_at IS NOT NULL FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.DisplayName)
 	if errors.Is(err, pgx.ErrNoRows) {
-		legal := s.Config.RegistrationLegal
 		if legal.Version == "" {
 			return User{}, "", "", Failure(503, "REGISTRATION_UNAVAILABLE", "Регистрация временно недоступна")
 		}
-		if legalVersion != legal.Version {
+		if legalVersion != legal.Version || (legal.ConsentRequired && consent != legal.Version) {
 			return User{}, "", "", Failure(422, "LEGAL_ACCEPTANCE_REQUIRED", "Примите действующие документы для создания аккаунта")
 		}
 		// If a legacy signup has never proved ownership, its password must not
@@ -151,6 +191,9 @@ func (s *Service) VerifyEmailCode(ctx context.Context, address, id, code, legalV
 		  accepted_legal_at=coalesce(platform.users.accepted_legal_at,excluded.accepted_legal_at),
 		  email_verified_at=coalesce(platform.users.email_verified_at,excluded.email_verified_at)
 		 RETURNING id,email,display_name`, UUID(), email, legalVersion).Scan(&user.ID, &user.Email, &user.DisplayName)
+		if err == nil {
+			err = recordRegistration(ctx, tx, user.ID, legal)
+		}
 	}
 	if err != nil {
 		return User{}, "", "", Unavailable()

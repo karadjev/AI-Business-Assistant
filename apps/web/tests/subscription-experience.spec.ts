@@ -71,6 +71,8 @@ test("public pricing, saved selection, and signed test payment",async({page,requ
   const conversations = await recordIDs("/conversations");
 
   await review.click();
+  await expect(page.getByRole("button",{name:"Создать тестовый счёт"})).toBeDisabled();
+  await page.getByRole("checkbox",{name:/Принимаю.*оферту/}).check();
   await page.getByRole("button",{name:"Создать тестовый счёт"}).click();
   await expect(page.getByText(/Ожидает тестового платежа/)).toBeVisible();
   const {invoices:[invoice]} = await (await page.request.get(billingPath)).json();

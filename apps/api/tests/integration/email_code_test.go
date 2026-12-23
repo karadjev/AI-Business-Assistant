@@ -127,6 +127,17 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 	if w := request("POST", "auth/email-code", map[string]string{"email": email}, "", "", "https://different.invalid"); w.Code != 403 {
 		t.Fatal("cross-origin admitted", w.Code)
 	}
+	if w := request("POST", "auth/email-code", map[string]string{"email": email}, "", "", cfg.Origin); w.Code != 202 {
+		t.Fatal("closed OTP response", w.Code)
+	}
+	var queued int
+	if err := admin.QueryRow(ctx, "SELECT (SELECT count(*) FROM platform.email_outbox)+(SELECT count(*) FROM platform.email_login_challenges)").Scan(&queued); err != nil || queued != 0 {
+		t.Fatal("closed registration persisted data", queued, err)
+	}
+	if w := request("POST", "auth/register", map[string]string{"email": email, "password": "A-valid-test-password", "display_name": "Test", "legal_version": "synthetic-v1"}, "", "", cfg.Origin); w.Code != 503 {
+		t.Fatal("closed password registration", w.Code)
+	}
+	activateSyntheticLegal(t, ctx, admin)
 	type outcome struct {
 		id  string
 		err error
@@ -137,7 +148,7 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 		group.Add(1)
 		go func() {
 			defer group.Done()
-			id, err := service.RequestEmailCode(ctx, email)
+			id, err := service.RequestEmailCode(ctx, email, "synthetic-v1")
 			issued <- outcome{id, err}
 		}()
 	}
@@ -198,6 +209,28 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 		t.Fatal("account or legal receipt count", n, err)
 	}
 	csrf := tokens[0] + tokens[1]
+	for _, kind := range []string{"access", "correction", "deletion", "marketing"} {
+		input := map[string]any{"kind": kind}
+		if kind == "marketing" {
+			input["accepted"] = true
+			input["version"] = "synthetic-v1"
+		}
+		if w := request("POST", "auth/privacy", input, token, csrf, cfg.Origin); w.Code != 204 {
+			t.Fatal("privacy action", kind, w.Code, w.Body.String())
+		}
+	}
+	if w := request("POST", "auth/privacy", map[string]any{"kind": "marketing", "accepted": false, "version": "synthetic-v1"}, token, csrf, cfg.Origin); w.Code != 204 {
+		t.Fatal("revocation", w.Code)
+	}
+	if w := request("POST", "auth/privacy", map[string]string{"kind": "deletion", "scope": auth.UUID()}, token, csrf, cfg.Origin); w.Code != 403 {
+		t.Fatal("foreign scope", w.Code)
+	}
+	if _, err := database.Pool.Exec(ctx, "DELETE FROM platform.legal_events"); err == nil {
+		t.Fatal("runtime can erase receipts")
+	}
+	if _, err := admin.Exec(ctx, "UPDATE platform.legal_editions SET address='changed'"); err == nil {
+		t.Fatal("approved edition mutable")
+	}
 
 	legacyEmail := "existing-code@example.test"
 	legacyPassword := "Synthetic-Existing-Password-123!"
@@ -207,6 +240,9 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 	}
 	_, oldSession, _, err := service.Login(ctx, legacyEmail, legacyPassword, "")
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = admin.Exec(ctx, "UPDATE platform.legal_activation SET owner_confirmed=false"); err != nil {
 		t.Fatal(err)
 	}
 	legacyID, err := service.RequestEmailCode(ctx, legacyEmail)
@@ -235,6 +271,12 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 		t.Fatal("existing password no longer works", err)
 	}
 
+	if _, err = admin.Exec(ctx, "UPDATE platform.legal_activation SET owner_confirmed=true"); err != nil {
+		t.Fatal(err)
+	}
+	if w := request("GET", "auth/privacy", nil, other, "", ""); w.Code != 200 || bytes.Contains(w.Body.Bytes(), []byte("deletion")) {
+		t.Fatal("privacy history leaked", w.Code)
+	}
 	draft := auth.OnboardingDraft{Description: "Магазин электроники", Status: "draft"}
 	if w = request("PUT", "auth/onboarding", draft, token, "", cfg.Origin); w.Code != 403 {
 		t.Fatal("onboarding CSRF", w.Code)
@@ -269,7 +311,7 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 		 VALUES($1,$2,$3,'Unverified')`, auth.UUID(), email, auth.PasswordHash(legacyPassword)); err != nil {
 			t.Fatal(err)
 		}
-		id, err := service.RequestEmailCode(ctx, email)
+		id, err := service.RequestEmailCode(ctx, email, "synthetic-v1")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -322,7 +364,7 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 	for _, mode := range []string{"expiry", "resend", "attempts"} {
 		t.Run(mode, func(t *testing.T) {
 			address := mode + "@example.test"
-			challenge, err := service.RequestEmailCode(ctx, address)
+			challenge, err := service.RequestEmailCode(ctx, address, "synthetic-v1")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -342,7 +384,7 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 				if _, err = admin.Exec(ctx, `UPDATE platform.email_login_challenges SET sent_at=now()-interval '61 seconds' WHERE id=$1`, challenge); err != nil {
 					t.Fatal(err)
 				}
-				next, err := service.RequestEmailCode(ctx, address)
+				next, err := service.RequestEmailCode(ctx, address, "synthetic-v1")
 				if err != nil || next == challenge {
 					t.Fatal("replacement challenge missing", err)
 				}

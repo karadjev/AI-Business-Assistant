@@ -11,7 +11,7 @@ type Invoice = {
   created_at:string; lines:Line[];
 };
 type Billing = {test_checkout:boolean; access_model:"individual"|"full_business"|"legacy"|"synthetic"|"unavailable"; auto_renew:boolean; active_products:string[]; invoices:Invoice[]};
-type Confirmation = {codes:string[];total:number};
+type Confirmation = {version:string;codes:string[];total:number};
 
 const invoiceStatus = {
   pending:"Ожидает тестового платежа", paid:"Оплачен", partially_refunded:"Частичный возврат", refunded:"Возвращён",
@@ -35,6 +35,7 @@ export function AgentMarketplace({org,marketplace,billing}:{org:string;marketpla
   const retry = useRef<{selection:string;key:string}|null>(null);
   const running = useRef(false);
   const [confirmation,setConfirmation] = useState<Confirmation|null>(null);
+  const [offer,setOffer]=useState(false);
   const [notice,setNotice] = useState("");
   const [error,setError] = useState("");
   const [busy,setBusy] = useState(false);
@@ -86,7 +87,10 @@ export function AgentMarketplace({org,marketplace,billing}:{org:string;marketpla
       if (quote.monthly_total_kopecks!==total || quote.currency!==marketplace.currency) {
         throw new Error("Цена изменилась. Обновите страницу для нового расчёта.");
       }
-      setConfirmation({codes,total});
+      const options=await fetch("/api/v1/auth/registration-options",{cache:"no-store"}).then(r=>r.json());
+      if(!options.legal?.version)throw Error("Действующая оферта недоступна.");
+      setOffer(false);
+      setConfirmation({codes,total,version:options.legal.version});
     });
   }
 
@@ -94,7 +98,7 @@ export function AgentMarketplace({org,marketplace,billing}:{org:string;marketpla
     void run(async()=>{
       const selection = order.codes.join(",");
       if (retry.current?.selection!==selection) retry.current={selection,key:crypto.randomUUID()};
-      const result:Billing = await api("/agent-billing",{action:"invoice",product_codes:order.codes,request_key:retry.current.key});
+      const result:Billing = await api("/agent-billing",{action:"invoice",offer_version:order.version,product_codes:order.codes,request_key:retry.current.key});
       retry.current=null;
       setConfirmation(null);
       setHistory(previous=>({...result,invoices:[
@@ -127,9 +131,9 @@ export function AgentMarketplace({org,marketplace,billing}:{org:string;marketpla
     {confirmation&&<section className="public-card" aria-label="Подтверждение тестового счёта">
       <h3>Проверьте тестовый счёт</h3>
       <p>{confirmation.codes.map(code=>names[code]??code).join(", ")} · {money(confirmation.total)} за месяц.</p>
-      <p>Тестовый счёт не запускает списание.</p>
+      <p>Тестовый счёт не запускает списание.</p><label><input type="checkbox" checked={offer} onChange={e=>setOffer(e.target.checked)}/> Принимаю <a href={"/legal/offer?v="+confirmation.version} target="_blank" rel="noreferrer">публичную оферту</a></label>
       <div className="subscription-actions">
-        <button className="button primary" disabled={busy} onClick={()=>invoice(confirmation)}>Создать тестовый счёт</button>
+        <button className="button primary" disabled={busy||!offer} onClick={()=>invoice(confirmation)}>Создать тестовый счёт</button>
         <button className="button secondary" disabled={busy} onClick={()=>{setConfirmation(null);setNotice("Оформление отменено. Счёт не создан.");}}>Отменить оформление</button>
       </div>
     </section>}

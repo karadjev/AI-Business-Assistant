@@ -16,6 +16,15 @@ test("mobile email code signup preserves selection and onboarding progress", asy
   await expect(total).toContainText(/18\s000/);
   await page.getByRole("main").getByRole("link",{name:"Зарегистрироваться"}).click();
   await expect(page.getByLabel("Пароль",{exact:true})).toHaveCount(0);
+  await expect(page.getByRole("checkbox",{name:/согласие на обработку/})).not.toBeChecked();
+  await page.getByLabel("Email",{exact:true}).focus();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("link",{name:"Пользовательское соглашение",exact:true})).toBeFocused();
+  await page.screenshot({path:testInfo.outputPath("registration-mobile.png"),fullPage:true});
+  await page.setViewportSize({width:1280,height:900});await page.emulateMedia({colorScheme:"light"});
+  await page.screenshot({path:testInfo.outputPath("registration-desktop.png"),fullPage:true});
+  await page.setViewportSize({width:390,height:844});await page.emulateMedia({colorScheme:"dark"});
+  await page.getByRole("checkbox",{name:/согласие на обработку/}).check();
   await page.getByLabel("Email",{exact:true}).fill(email);
   await page.getByRole("button",{name:"Получить код"}).click();
   const codeEntry = page.getByRole("textbox",{name:"Код из письма"});
@@ -39,7 +48,8 @@ test("mobile email code signup preserves selection and onboarding progress", asy
     input.dispatchEvent(new ClipboardEvent("paste",{clipboardData:data,bubbles:true,cancelable:true}));
   },code);
   await expect(codeEntry).toHaveValue(code);
-  await page.getByRole("checkbox",{name:/Принимаю документы/}).check();
+  await page.getByRole("button",{name:"Подтвердить код"}).click();
+  await page.getByRole("checkbox",{name:/Принимаю пользовательское/}).check();
   await page.getByRole("button",{name:"Подтвердить код"}).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByText("Выбран тариф «Полный бизнес»")).toBeVisible();
@@ -64,4 +74,15 @@ test("mobile email code signup preserves selection and onboarding progress", asy
   await page.emulateMedia({colorScheme:"light"});
   await page.setViewportSize({width:1280,height:900});
   await page.screenshot({path:testInfo.outputPath("onboarding-light.png"),fullPage:true,animations:"disabled"});
+  await page.goto("/dashboard/settings");
+  await page.getByRole("button",{name:"Доступ к данным",exact:true}).click();
+  await expect(page.getByText(/Доступ к данным · Получен/)).toBeVisible();
+  await page.getByRole("button",{name:/Принять · Согласие на рекламные/}).click();
+  await page.getByRole("button",{name:/Отозвать · Согласие на рекламные/}).click();
+  await expect(page.getByRole("button",{name:/Принять · Согласие на рекламные/})).toBeVisible();
+  for(const kind of ["terms","privacy","consent","offer","cookies","dpa"]){
+    const doc=await page.request.get("/legal/"+kind);
+    expect(doc.status()).toBe(200);expect(await doc.text()).toContain("synthetic-v1");
+  }
+
 });

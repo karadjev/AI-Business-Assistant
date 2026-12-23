@@ -1,3 +1,4 @@
+import {PrivacySettings} from "@/components/PrivacySettings";
 import Link from "next/link";
 import {organizations,request,requireUser} from "@/lib/session";
 import {KnowledgeBase} from "@/components/KnowledgeBase";
@@ -14,6 +15,7 @@ export default async function Settings({searchParams}:{searchParams:Promise<{org
   const scope = active ? `?org=${active.id}` : "";
   const subscription = active?.role === "owner" ? await request(`organizations/${active.id}/commercial`)
     .then(async response => response.ok ? await response.json() as PlanState : null).catch(() => null) : null;
+  const privacy=await request("auth/privacy").then(async r=>r.ok?await r.json():null).catch(()=>null);
   const initials = user.display_name.trim().split(/\s+/).slice(0,2).map(word=>word[0]?.toUpperCase()).join("");
   return <main id="main" tabIndex={-1} className="approved-settings">
     <PageIntro title="Настройки" description="Управление аккаунтом, компанией и параметрами системы."/>
@@ -55,6 +57,7 @@ export default async function Settings({searchParams}:{searchParams:Promise<{org
         </nav>
       </section>
     </div>
+    {privacy?<PrivacySettings state={privacy} org={active?.role==="owner"?active.id:undefined}/>:<p>Настройки конфиденциальности временно недоступны.</p>}
     {active?.role==="owner" && <KnowledgeBase key={active.id} org={active.id}/>}
   </main>;
 }

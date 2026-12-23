@@ -38,6 +38,8 @@ import (
 // Invoked only by TestDatabaseAndMigrations after its isolated aba_test marker,
 // roles, migration up/down/repeat/concurrent gates. No working DSN is accepted.
 func testInstagramDurable(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Context) {
+	activateSyntheticLegal(t, ctx, admin)
+	defer clearSyntheticLegal(t, ctx, admin)
 	cfg := config.Instagram{Enabled: true, Key: bytes.Repeat([]byte{73}, 32), AppSecret: "mock:instagram-stage2-secret", VerifyToken: "mock:instagram-stage2-verify"}
 	ac, _ := config.LoadAgent(func(string) string { return "" })
 	log := slog.New(slog.NewJSONHandler(io.Discard, nil))
@@ -102,6 +104,11 @@ func testInstagramDurable(t *testing.T, d *db.Database, admin *pgx.Conn, ctx con
 			var started struct {
 				ID       string `json:"integration_id"`
 				Callback string `json:"callback_url"`
+			}
+			request(i, "POST", root(i)+"/oauth/start", 403)
+			yes := true
+			if err := identity.PrivacyAction(ctx, shops[i].tenant.Session, auth.PrivacyAction{Kind: "dpa", Version: "synthetic-v1", Scope: shops[i].tenant.OrganizationID, Accepted: &yes}); err != nil {
+				t.Fatal(err)
 			}
 			if err := json.Unmarshal(request(i, "POST", root(i)+"/oauth/start", 200), &started); err != nil || started.ID == "" {
 				t.Fatal("start missing durable identity")

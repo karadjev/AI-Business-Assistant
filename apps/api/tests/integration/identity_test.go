@@ -23,6 +23,29 @@ import (
 	"time"
 )
 
+func activateSyntheticLegal(t *testing.T, ctx context.Context, admin *pgx.Conn) {
+	t.Helper()
+	var isolated bool
+	if err := admin.QueryRow(ctx, "SELECT marker='aba-synthetic-isolated' FROM platform.test_safety WHERE singleton").Scan(&isolated); err != nil || !isolated {
+		t.Fatal("isolated legal fixture required")
+	}
+	if _, err := admin.Exec(ctx, `INSERT INTO platform.legal_editions(version,effective_at,operator_name,proprietor,inn,ogrnip,address,contact,privacy_contact,consent_required,documents)
+VALUES('synthetic-v1',now(),'Synthetic test','Synthetic owner','000000000000','000000000000000','Synthetic address','legal@example.test','privacy@example.test',true,
+'{"terms":"Synthetic terms","consent":"Synthetic consent","privacy":"Synthetic privacy","marketing":"Synthetic marketing","offer":"Synthetic offer","dpa":"Synthetic DPA","cookies":"Synthetic cookies"}');
+UPDATE platform.legal_activation SET version='synthetic-v1',owner_confirmed=true WHERE singleton;`); err != nil {
+		t.Fatal(err)
+	}
+}
+func clearSyntheticLegal(t *testing.T, ctx context.Context, admin *pgx.Conn) {
+	t.Helper()
+	var isolated bool
+	if err := admin.QueryRow(ctx, "SELECT marker='aba-synthetic-isolated' FROM platform.test_safety WHERE singleton").Scan(&isolated); err != nil || !isolated {
+		t.Fatal("isolated legal fixture required")
+	}
+	if _, err := admin.Exec(ctx, `TRUNCATE platform.legal_events,platform.privacy_requests,platform.legal_activation,platform.email_login_challenges,platform.legal_editions;INSERT INTO platform.legal_activation(singleton) VALUES(true)`); err != nil {
+		t.Fatal(err)
+	}
+}
 func testIdentity(t *testing.T, database *db.Database, admin *pgx.Conn, ctx context.Context) {
 	t.Helper()
 	smtp := os.Getenv("TEST_SMTP_ADDR")
@@ -30,6 +53,8 @@ func testIdentity(t *testing.T, database *db.Database, admin *pgx.Conn, ctx cont
 		smtp = "mailpit:1025"
 	}
 	cfg := config.Auth{Origin: "http://127.0.0.1:3000", EmailKey: bytes.Repeat([]byte{7}, 32), SMTPAddr: smtp, SessionTTL: time.Hour, IdleTTL: time.Hour, VerificationTTL: time.Hour, RegistrationLegal: config.RegistrationLegal{Version: "synthetic-v1", Terms: "https://example.test/terms", Privacy: "https://example.test/privacy"}}
+	activateSyntheticLegal(t, ctx, admin)
+	defer clearSyntheticLegal(t, ctx, admin)
 	s := auth.New(database.Pool, cfg)
 	h := httpapi.NewHandler(database, slog.New(slog.NewJSONHandler(io.Discard, nil)), 5*time.Second, 16384, s)
 	type client struct {
@@ -71,7 +96,7 @@ func testIdentity(t *testing.T, database *db.Database, admin *pgx.Conn, ctx cont
 	emailA := "test-a@example.test"
 	emailB := "test-b@example.test"
 	register := func(email, name string) {
-		expect(request(a, "POST", "/api/v1/auth/register", map[string]string{"email": email, "password": password, "display_name": name, "legal_version": "synthetic-v1"}, true, false), 202)
+		expect(request(a, "POST", "/api/v1/auth/register", map[string]string{"email": email, "password": password, "display_name": name, "legal_version": "synthetic-v1", "consent_version": "synthetic-v1"}, true, false), 202)
 	}
 	expect(request(a, "POST", "/api/v1/auth/register", map[string]string{"email": "bad", "password": "short", "display_name": "A"}, true, false), 422)
 	register("  TEST-A@EXAMPLE.TEST ", "<img src=x onerror=alert(1)>")
@@ -82,7 +107,7 @@ func testIdentity(t *testing.T, database *db.Database, admin *pgx.Conn, ctx cont
 		}
 	}()
 
-	duplicate := request(a, "POST", "/api/v1/auth/register", map[string]string{"email": emailA, "password": password, "display_name": "Other", "legal_version": "synthetic-v1"}, true, false)
+	duplicate := request(a, "POST", "/api/v1/auth/register", map[string]string{"email": emailA, "password": password, "display_name": "Other", "legal_version": "synthetic-v1", "consent_version": "synthetic-v1"}, true, false)
 	expect(duplicate, 202)
 	if strings.Contains(duplicate.Body.String(), "exists") {
 		t.Fatal("account enumeration")

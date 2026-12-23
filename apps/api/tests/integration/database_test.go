@@ -92,6 +92,7 @@ func TestDatabaseAndMigrations(t *testing.T) {
 		version int
 		name    string
 	}{
+		{50, "legal readiness"},
 		{49, "email code and onboarding"},
 		{48, "telegram worker test organization"},
 		{47, "telegram customer pilot"},

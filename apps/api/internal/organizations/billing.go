@@ -12,6 +12,7 @@ import (
 )
 
 type BillingCommand struct {
+	OfferVersion string     `json:"offer_version,omitempty"`
 	Action       string     `json:"action"`
 	RequestKey   string     `json:"request_key,omitempty"`
 	ProductCodes []string   `json:"product_codes,omitempty"`
@@ -46,7 +47,18 @@ func (s Service) Billing(ctx context.Context, session auth.Session, org string, 
 			if !ValidID(change.RequestKey) || len(change.ProductCodes) < 1 || len(change.ProductCodes) > 7 || change.AutoRenew != nil || change.AgentID != "" || change.ExpiresAt != nil {
 				return nil, billingInvalid()
 			}
+			edition, readErr := auth.CurrentEdition(ctx, tx)
+			if readErr != nil {
+				return nil, readErr
+			}
+			if edition.Version == "" || edition.Version != change.OfferVersion {
+				return nil, auth.Failure(422, "OFFER_REQUIRED", "Примите действующую оферту")
+			}
 			err = tx.QueryRow(ctx, "SELECT platform.agent_invoice_create($1,$2,$3)", org, change.RequestKey, change.ProductCodes).Scan(&invoice)
+			if err == nil {
+				_, err = tx.Exec(ctx, `INSERT INTO platform.legal_events(user_id,version,kind,scope,accepted)
+ SELECT $1,$2,'offer',$3,true WHERE NOT EXISTS(SELECT FROM platform.legal_events WHERE user_id=$1 AND version=$2 AND kind='offer' AND scope=$3)`, session.User.ID, edition.Version, org+"/"+change.RequestKey)
+			}
 		case "renewal":
 			if change.AutoRenew == nil || change.RequestKey != "" || change.ProductCodes != nil || change.AgentID != "" || change.ExpiresAt != nil {
 				return nil, billingInvalid()

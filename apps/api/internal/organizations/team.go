@@ -64,6 +64,13 @@ func (s Service) ManageTeam(ctx context.Context, session auth.Session, org strin
 	result := map[string]string{"status": "ok"}
 	switch in.Action {
 	case "invite":
+		edition, readErr := auth.CurrentEdition(ctx, tx)
+		if readErr != nil {
+			return nil, readErr
+		}
+		if edition.Version == "" {
+			return nil, auth.Failure(503, "REGISTRATION_UNAVAILABLE", "Приглашения временно недоступны")
+		}
 		email, parseErr := auth.Email(in.Email)
 		if parseErr != nil || in.Operator == nil {
 			return nil, auth.Failure(422, "VALIDATION_ERROR", "Укажите адрес электронной почты и роль")

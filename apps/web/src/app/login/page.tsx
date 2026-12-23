@@ -17,7 +17,7 @@ export default async function Page({searchParams}: {searchParams:Promise<{method
     if (response.ok) options = await response.json();
   } catch { /* Password login stays available when options cannot be loaded. */ }
 
-  return <AuthExperience title="Войти в кабинет" description={options.legal.version ? "Отправим код на email. Если у вас ещё нет аккаунта, создадим его после подтверждения." : "Отправим код на email. Регистрация новых аккаунтов временно недоступна."}>
+  return <AuthExperience title="Добро пожаловать" description="Войдите или создайте аккаунт">
     <EmailCodeForm options={options}/>
   </AuthExperience>;
 }

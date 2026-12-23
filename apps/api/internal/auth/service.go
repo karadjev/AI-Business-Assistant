@@ -46,9 +46,12 @@ func New(pool *pgxpool.Pool, c config.Auth) *Service {
 	return &Service{Pool: pool, Config: c, dummy: PasswordHash("a-dummy-password-not-a-login"), slots: make(chan struct{}, 2)}
 }
 func (s *Service) Limit(ctx context.Context, key string, limit int, window time.Duration) error {
+	return limitRow(ctx, s.Pool, key, limit, window)
+}
+func limitRow(ctx context.Context, db legalReader, key string, limit int, window time.Duration) error {
 	var count int
 	bucket := time.Now().UTC().Truncate(window)
-	err := s.Pool.QueryRow(ctx, `INSERT INTO platform.auth_rate_limits(key_hash,bucket,attempts) VALUES($1,$2,1) ON CONFLICT(key_hash,bucket) DO UPDATE SET attempts=auth_rate_limits.attempts+1 RETURNING attempts`, Hash(key), bucket).Scan(&count)
+	err := db.QueryRow(ctx, `INSERT INTO platform.auth_rate_limits(key_hash,bucket,attempts) VALUES($1,$2,1) ON CONFLICT(key_hash,bucket) DO UPDATE SET attempts=auth_rate_limits.attempts+1 RETURNING attempts`, Hash(key), bucket).Scan(&count)
 	if err != nil {
 		return Unavailable()
 	}
@@ -66,11 +69,14 @@ func (s *Service) Register(ctx context.Context, email, password, name string, le
 	if strings.ContainsRune(name, 0) || !PasswordValid(password) || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 100 {
 		return Failure(422, "VALIDATION_ERROR", "Пароль: 12–128 символов; имя: 1–100 символов")
 	}
-	legal := s.Config.RegistrationLegal
+	legal, readErr := CurrentEdition(ctx, s.Pool)
+	if readErr != nil {
+		return readErr
+	}
 	if legal.Version == "" {
 		return Failure(503, "REGISTRATION_UNAVAILABLE", "Регистрация временно недоступна")
 	}
-	if len(legalVersion) != 1 || legalVersion[0] != legal.Version {
+	if len(legalVersion) < 1 || legalVersion[0] != legal.Version || (legal.ConsentRequired && (len(legalVersion) != 2 || legalVersion[1] != legal.Version)) {
 		return Failure(422, "LEGAL_ACCEPTANCE_REQUIRED", "Примите действующие документы для создания аккаунта")
 	}
 	if err := s.acquire(ctx); err != nil {
@@ -83,6 +89,13 @@ func (s *Service) Register(ctx context.Context, email, password, name string, le
 		return Unavailable()
 	}
 	defer tx.Rollback(ctx)
+	current, err := lockedEdition(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if current.Version != legal.Version {
+		return registrationClosed()
+	}
 	id := UUID()
 	tag, e := tx.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,accepted_legal_version,accepted_legal_at)
 	 VALUES($1,$2,$3,$4,$5,now()) ON CONFLICT(email) DO NOTHING`,
@@ -91,6 +104,9 @@ func (s *Service) Register(ctx context.Context, email, password, name string, le
 		return Unavailable()
 	}
 	if tag.RowsAffected() > 0 {
+		if e = recordRegistration(ctx, tx, id, legal); e != nil {
+			return e
+		}
 		if e = s.queueVerification(ctx, tx, id, normalized); e != nil {
 			return e
 		}

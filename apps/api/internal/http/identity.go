@@ -68,7 +68,7 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 	}
 	register := func(path, method string, protected bool, h func(http.ResponseWriter, *http.Request, auth.Session)) {
 		pattern := path
-		if path == "/api/v1/auth/onboarding" {
+		if path == "/api/v1/auth/onboarding" || path == "/api/v1/auth/privacy" {
 			pattern = method + " " + path
 		}
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -101,6 +101,19 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 					return
 				}
 			}
+			if protected && method != "GET" && strings.HasPrefix(path, "/api/v1/organizations") {
+				if err := s.CheckUpdatedTerms(r.Context(), session.User.ID); err != nil {
+					fail(w, r, err)
+					return
+				}
+			}
+			switch path {
+			case "/api/v1/organizations/{id}/integrations/telegram/connect", "/api/v1/organizations/{id}/integrations/whatsapp/connect", "/api/v1/organizations/{id}/integrations/instagram/oauth/start", "/api/v1/organizations/{id}/integrations/instagram/oauth/callback":
+				if err := s.RequireDPA(r.Context(), session, r.PathValue("id")); err != nil {
+					fail(w, r, err)
+					return
+				}
+			}
 			h(w, r, session)
 		})
 	}
@@ -124,15 +137,24 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 	}
 	register("/api/v1/auth/email-code", "POST", false, func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 		var in struct {
-			Email string `json:"email"`
+			Email          string `json:"email"`
+			ConsentVersion string `json:"consent_version"`
 		}
 		if !decode(w, r, &in) {
 			return
 		}
-		id, err := s.RequestEmailCode(r.Context(), in.Email)
-		if err != nil {
-			fail(w, r, err)
+		if !publicLimit(w, r, "email-code-request", "all", 90) {
 			return
+		}
+		id, err := s.RequestEmailCode(r.Context(), in.Email, in.ConsentVersion)
+		if err != nil {
+			var limited *auth.Error
+			if !errors.As(err, &limited) || limited.Status != 429 {
+				fail(w, r, err)
+				return
+			}
+			// A cooldown on a mailbox must not disclose whether an existing-only request delivered.
+			id = auth.UUID()
 		}
 		writeJSON(w, 202, map[string]any{"challenge": id, "retry_after": 60})
 	})
@@ -155,7 +177,39 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 		writeJSON(w, 200, map[string]any{"user": user})
 	})
 	register("/api/v1/auth/registration-options", "GET", false, func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
-		writeJSON(w, 200, map[string]any{"email_code_enabled": !s.Config.EmailActionsDisabled, "legal": s.Config.RegistrationLegal})
+		e, err := auth.CurrentEdition(r.Context(), s.Pool)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"email_code_enabled": !s.Config.EmailActionsDisabled, "legal": e})
+	})
+	register("/api/v1/legal/{kind}", "GET", false, func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+		doc, err := s.LegalDocument(r.Context(), r.PathValue("kind"), r.URL.Query().Get("v"))
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		writeJSON(w, 200, doc)
+	})
+	register("/api/v1/auth/privacy", "GET", true, func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+		state, err := s.PrivacyState(r.Context(), session.User.ID)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		writeJSON(w, 200, state)
+	})
+	register("/api/v1/auth/privacy", "POST", true, func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+		var in auth.PrivacyAction
+		if !decode(w, r, &in) {
+			return
+		}
+		if err := s.PrivacyAction(r.Context(), session, in); err != nil {
+			fail(w, r, err)
+			return
+		}
+		w.WriteHeader(204)
 	})
 	for _, method := range []string{"GET", "PUT"} {
 		register("/api/v1/auth/onboarding", method, true, func(w http.ResponseWriter, r *http.Request, session auth.Session) {
@@ -181,15 +235,28 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 	message := map[string]string{"message": "Если адрес может быть зарегистрирован, письмо с подтверждением будет отправлено. Проверьте почту."}
 	register("/api/v1/auth/register", "POST", false, func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 		var in struct {
-			Email        string `json:"email"`
-			Password     string `json:"password"`
-			DisplayName  string `json:"display_name"`
-			LegalVersion string `json:"legal_version"`
+			Email          string `json:"email"`
+			Password       string `json:"password"`
+			DisplayName    string `json:"display_name"`
+			ConsentVersion string `json:"consent_version"`
+			LegalVersion   string `json:"legal_version"`
 		}
-		if !decode(w, r, &in) || !publicLimit(w, r, "register", in.Email, 3) {
+		if !decode(w, r, &in) {
 			return
 		}
-		if e := s.Register(r.Context(), in.Email, in.Password, in.DisplayName, in.LegalVersion); e != nil {
+		edition, err := auth.CurrentEdition(r.Context(), s.Pool)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		if edition.Version == "" {
+			writeError(w, r, 503, "REGISTRATION_UNAVAILABLE", "Регистрация временно недоступна")
+			return
+		}
+		if !publicLimit(w, r, "register", in.Email, 3) {
+			return
+		}
+		if e := s.Register(r.Context(), in.Email, in.Password, in.DisplayName, in.LegalVersion, in.ConsentVersion); e != nil {
 			fail(w, r, e)
 			return
 		}

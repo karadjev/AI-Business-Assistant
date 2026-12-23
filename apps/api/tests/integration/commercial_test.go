@@ -65,6 +65,7 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 	if err = database.Ready(ctx); err != nil {
 		t.Fatal(err)
 	}
+	activateSyntheticLegal(t, ctx, admin)
 	identity := auth.New(database.Pool, config.Auth{Origin: "http://127.0.0.1:3000", EmailKey: bytes.Repeat([]byte{78}, 32), SessionTTL: time.Hour, IdleTTL: time.Hour})
 	ac, err := config.LoadAgent(func(string) string { return "" })
 	if err != nil {
@@ -111,7 +112,7 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 		expect(state(), 200, `"access_model":"unavailable"`)
 		expect(requestFor(foreign, real.ID, "GET", "/agent-billing", nil), 403, "FORBIDDEN")
 		expect(requestFor(owner, real.ID, "POST", "/agent-billing", body{
-			"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"SALES"},
+			"action": "invoice", "offer_version": "synthetic-v1", "request_key": auth.UUID(), "product_codes": []string{"SALES"},
 		}), 403, "FORBIDDEN")
 		var allowed bool
 		check := func(want bool) {
@@ -262,6 +263,10 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 	expect(task("business_manager", "plan", auth.UUID()), 202, "id")
 
 	// Use the real connection APIs with synthetic credentials; no provider sends or calls.
+	yes := true
+	if err := identity.PrivacyAction(ctx, owner.tenant.Session, auth.PrivacyAction{Kind: "dpa", Version: "synthetic-v1", Scope: org, Accepted: &yes}); err != nil {
+		t.Fatal(err)
+	}
 	expect(request(owner, "POST", "/integrations/telegram/connect", body{"token": "mock:839001"}), 200, "mock")
 	expect(request(owner, "POST", "/integrations/whatsapp/connect", body{
 		"app_id": "1893", "business_account_id": "1894", "phone_number_id": "1895", "graph_api_version": "v0.0",
@@ -324,7 +329,7 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 		t.Fatal(err)
 	}
 	handler = httpapi.WithTestPayments(handler, identity, key)
-	command := body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"FINANCE"}}
+	command := body{"action": "invoice", "offer_version": "synthetic-v1", "request_key": auth.UUID(), "product_codes": []string{"FINANCE"}}
 	bill := request(owner, "POST", "/agent-billing", command)
 	expect(bill, 200, `"amount":299000`)
 	expect(request(owner, "POST", "/agent-billing", command), 200, bill.text)
@@ -382,7 +387,7 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 	if cancelled != 1 {
 		t.Fatalf("worker must cancel a queued task after refund: count=%d", cancelled)
 	}
-	renewal := request(owner, "POST", "/agent-billing", body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"FINANCE"}})
+	renewal := request(owner, "POST", "/agent-billing", body{"action": "invoice", "offer_version": "synthetic-v1", "request_key": auth.UUID(), "product_codes": []string{"FINANCE"}})
 	expect(renewal, 200, "pending")
 	if err := json.Unmarshal([]byte(renewal.text), &history); err != nil || len(history.Invoices) != 1 {
 		t.Fatalf("renewal invoice invalid: %v", err)
@@ -460,7 +465,7 @@ ABA-CSV,Синтетический товар,2990,RUB,2
 	for index, product := range products {
 		codes[index] = product.Code
 	}
-	matrixInvoice := request(owner, "POST", "/agent-billing", body{"action": "invoice", "request_key": auth.UUID(), "product_codes": codes})
+	matrixInvoice := request(owner, "POST", "/agent-billing", body{"action": "invoice", "offer_version": "synthetic-v1", "request_key": auth.UUID(), "product_codes": codes})
 	expect(matrixInvoice, 200, `"amount":2093000`)
 	if err := json.Unmarshal([]byte(matrixInvoice.text), &history); err != nil || len(history.Invoices) != 1 {
 		t.Fatalf("matrix invoice invalid: %v", err)
@@ -523,10 +528,10 @@ ABA-CSV,Синтетический товар,2990,RUB,2
 		}
 		expect(do("POST", "/agent-marketplace", body{"product_codes": []string{"FULL_BUSINESS"}}), 200, `"monthly_total_kopecks":1800000`)
 		expect(do("POST", "/agent-marketplace", body{"product_codes": []string{"FULL_BUSINESS", "FINANCE"}}), 422, "VALIDATION_ERROR")
-		expect(do("POST", "/agent-billing", body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"FULL_BUSINESS", "FINANCE"}}), 422, "INVALID_BILLING_REQUEST")
+		expect(do("POST", "/agent-billing", body{"action": "invoice", "offer_version": "synthetic-v1", "request_key": auth.UUID(), "product_codes": []string{"FULL_BUSINESS", "FINANCE"}}), 422, "INVALID_BILLING_REQUEST")
 		makeInvoice := func(code string, amount int) (string, body) {
 			t.Helper()
-			cmd := body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{code}}
+			cmd := body{"action": "invoice", "offer_version": "synthetic-v1", "request_key": auth.UUID(), "product_codes": []string{code}}
 			bill := do("POST", "/agent-billing", cmd)
 			expect(bill, 200, "pending")
 			var value struct {
@@ -563,7 +568,7 @@ ABA-CSV,Синтетический товар,2990,RUB,2
 		individual, _ := makeInvoice("FINANCE", 299000)
 		capture(individual, 299000)
 		checkAgents(1)
-		expect(do("POST", "/agent-billing", body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"FULL_BUSINESS"}}), 409, "ACTIVE_BILLING_TERM")
+		expect(do("POST", "/agent-billing", body{"action": "invoice", "offer_version": "synthetic-v1", "request_key": auth.UUID(), "product_codes": []string{"FULL_BUSINESS"}}), 409, "ACTIVE_BILLING_TERM")
 		expire(individual)
 		full, sameRequest := makeInvoice("FULL_BUSINESS", 1800000)
 		expect(do("POST", "/agent-billing", sameRequest), 200, full)
@@ -588,7 +593,7 @@ ABA-CSV,Синтетический товар,2990,RUB,2
 		if err := admin.QueryRow(ctx, `SELECT count(*) FROM platform.agent_invoice_lines WHERE invoice_id=$1 AND product_code='FULL_BUSINESS' AND ends_at=((starts_at AT TIME ZONE 'UTC')+interval '1 month') AT TIME ZONE 'UTC'`, full).Scan(&lines); err != nil || lines != 1 {
 			t.Fatalf("full plan must have one term: %d %v", lines, err)
 		}
-		expect(do("POST", "/agent-billing", body{"action": "invoice", "request_key": auth.UUID(), "product_codes": []string{"SALES"}}), 409, "ACTIVE_BILLING_TERM")
+		expect(do("POST", "/agent-billing", body{"action": "invoice", "offer_version": "synthetic-v1", "request_key": auth.UUID(), "product_codes": []string{"SALES"}}), 409, "ACTIVE_BILLING_TERM")
 		expire(full)
 		checkAgents(0)
 		individual, _ = makeInvoice("SALES", 299000)
@@ -607,6 +612,13 @@ ABA-CSV,Синтетический товар,2990,RUB,2
 	})
 	t.Run("scoped-telegram-pilot", func(t *testing.T) {
 		checkABA026Pilot(t, ctx, database, admin, identity, owner, foreign)
+		if err := migrate.Run(ctx, dsn, "down"); err == nil {
+			t.Fatal("rollback discarded legal receipts")
+		}
+		clearSyntheticLegal(t, ctx, admin)
+		if err := migrate.Run(ctx, dsn, "down"); err != nil {
+			t.Fatal("empty legal schema rollback", err)
+		}
 		if err := migrate.Run(ctx, dsn, "down"); err != nil {
 			t.Fatal("empty onboarding migration should roll back to schema 49", err)
 		}
