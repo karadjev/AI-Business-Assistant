@@ -131,7 +131,7 @@ func (s *Service) RequestEmailCode(ctx context.Context, address string, consentV
 	return id, nil
 }
 
-func (s *Service) VerifyEmailCode(ctx context.Context, address, id, code, legalVersion, previous string) (User, string, string, error) {
+func (s *Service) VerifyEmailCode(ctx context.Context, address, id, code, legalVersion, previous string, factor ...string) (User, string, string, error) {
 	invalid := Failure(422, "INVALID_EMAIL_CODE", "Код неверный, истёк или уже использован")
 	email, err := Email(address)
 	if err != nil || !challengePattern.MatchString(id) || !codePattern.MatchString(code) {
@@ -197,6 +197,13 @@ func (s *Service) VerifyEmailCode(ctx context.Context, address, id, code, legalV
 	}
 	if err != nil {
 		return User{}, "", "", Unavailable()
+	}
+	codeMFA := ""
+	if len(factor) == 1 {
+		codeMFA = factor[0]
+	}
+	if err = s.verifyFactor(ctx, tx, user.ID, codeMFA); err != nil {
+		return User{}, "", "", err
 	}
 	if _, err = tx.Exec(ctx, `UPDATE platform.email_login_challenges SET consumed_at=now() WHERE address_key=$1 AND id=$2`, key, id); err != nil {
 		return User{}, "", "", Unavailable()

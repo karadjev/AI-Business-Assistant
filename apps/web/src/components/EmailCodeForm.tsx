@@ -13,6 +13,8 @@ export function EmailCodeForm({options}: {options:RegistrationOptions}) {
   const router = useRouter();
   const [email, setEmail] = useState("");
   const [challenge, setChallenge] = useState("");
+  const [factor,setFactor]=useState("");
+  const [needsFactor,setNeedsFactor]=useState(false);
   const [code, setCode] = useState("");
   const [consent,setConsent]=useState(false);
   const [needsTerms,setNeedsTerms]=useState(false);
@@ -43,11 +45,12 @@ export function EmailCodeForm({options}: {options:RegistrationOptions}) {
     try {
       const response = await fetch("/api/v1/auth/email-code" + (verify ? "/verify" : ""), {
         method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify(verify ? {email,challenge,code,legal_version:terms ? options.legal.version : ""} : {email,consent_version:consent ? options.legal.version : ""}),
+        body:JSON.stringify(verify ? {email,challenge,code,factor:factor.trim(),legal_version:terms ? options.legal.version : ""} : {email,consent_version:consent ? options.legal.version : ""}),
         signal:AbortSignal.timeout(10000),
       });
       const result = await response.json();
       if (!response.ok) {
+        if(result.error?.code==="MFA_REQUIRED")setNeedsFactor(true);
         if(result.error?.code==="LEGAL_ACCEPTANCE_REQUIRED")setNeedsTerms(true);
         setError(result.error?.message ?? "Не удалось выполнить действие. Повторите попытку.");
         return;
@@ -60,7 +63,7 @@ export function EmailCodeForm({options}: {options:RegistrationOptions}) {
       const retry = result.retry_after ?? 60;
       resendAt.current = Date.now() + retry * 1000;
       setSeconds(retry);
-      setCode("");
+      setCode("");setFactor("");setNeedsFactor(false);
       setChallenge(result.challenge);
       setNotice("Если вход доступен, код придёт на почту. Проверьте также папку «Спам».");
     } catch {
@@ -89,6 +92,9 @@ export function EmailCodeForm({options}: {options:RegistrationOptions}) {
               if (digits.length === 6) { event.preventDefault(); setCode(digits); }
             }}/>
         </label>
+        {needsFactor&&<label>Код приложения или резервный код
+          <input autoComplete="off" maxLength={43} required value={factor} autoFocus onChange={event=>setFactor(event.target.value)}/>
+        </label>}
         {needsTerms && options.legal.version && <div>
           <label><input type="checkbox" checked={terms} onChange={event => setTerms(event.target.checked)}/> Принимаю пользовательское соглашение для создания аккаунта</label>
           <div className="auth-link-list"><a href={options.legal.terms} target="_blank" rel="noreferrer">Условия использования</a>
@@ -110,7 +116,7 @@ export function EmailCodeForm({options}: {options:RegistrationOptions}) {
           {seconds ? `Отправить повторно через ${seconds} с` : "Отправить повторно"}
         </button>
         <button type="button" disabled={busy} onClick={() => {
-          setChallenge(""); setCode(""); setError(""); setNotice(""); setTerms(false);setNeedsTerms(false);setConsent(false);
+          setChallenge(""); setCode("");setFactor("");setNeedsFactor(false); setError(""); setNotice(""); setTerms(false);setNeedsTerms(false);setConsent(false);
           requestAnimationFrame(() => emailInput.current?.focus());
         }}>Изменить email</button>
       </div>}

@@ -1,7 +1,7 @@
 #!/bin/sh
 . "$(dirname -- "$0")/common.sh"
-command -v go >/dev/null || blocked 'Go1.26.11 missing'
-[ "$(go env GOVERSION)" = go1.26.11 ] || blocked 'requires approved Go1.26.11'
+command -v go >/dev/null || blocked 'Go1.26.12 missing'
+[ "$(go env GOVERSION)" = go1.26.12 ] || blocked 'requires approved Go1.26.12'
 [ "$(go env GOOS)/$(go env GOARCH)" = linux/amd64 ] || blocked 'prepared runner target is linux/amd64'
 CC=${CC:-gcc}; export CC
 command -v "$CC" >/dev/null || blocked 'gcc missing; prepare compiler image with gcc and libc headers before offline run'

@@ -612,6 +612,9 @@ ABA-CSV,Синтетический товар,2990,RUB,2
 	})
 	t.Run("scoped-telegram-pilot", func(t *testing.T) {
 		checkABA026Pilot(t, ctx, database, admin, identity, owner, foreign)
+		if err := migrate.Run(ctx, dsn, "down"); err != nil {
+			t.Fatal("empty MFA schema rollback", err)
+		}
 		if err := migrate.Run(ctx, dsn, "down"); err == nil {
 			t.Fatal("rollback discarded legal receipts")
 		}

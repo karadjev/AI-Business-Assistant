@@ -20,6 +20,7 @@ type Feedback = {message?:string; id?:string; error?:{code?:string; message?:str
 
 export function IdentityForm({kind,organization}: {kind:Kind; organization?:Organization}) {
   const router = useRouter();
+  const [needsFactor,setNeedsFactor]=useState(false);
   const [busy,setBusy] = useState(false);
   const [error,setError] = useState("");
   const [message,setMessage] = useState("");
@@ -77,6 +78,7 @@ export function IdentityForm({kind,organization}: {kind:Kind; organization?:Orga
       });
       const result:Feedback = response.status === 204 ? {} : await response.json();
       if (!response.ok) {
+        if (result.error?.code === "MFA_REQUIRED") setNeedsFactor(true);
         setError(result.error?.code === "INVALID_TOKEN" || (tokenFlow && response.status === 422)
           ? kind === "verify"
             ? "Ссылка истекла или уже использована. Если вы уже подтвердили адрес, войдите. Иначе запросите новое письмо."
@@ -108,7 +110,7 @@ export function IdentityForm({kind,organization}: {kind:Kind; organization?:Orga
       case "register":
         await send("auth/register",{email:address,password,display_name:"Пользователь"},() => {setEmail(address);setSentTo(address);}); break;
       case "login":
-        await send("auth/login",{email:address,password},() => {router.replace("/dashboard");router.refresh();}); break;
+        await send("auth/login",{email:address,password,factor:String(data.get("factor")??"").trim()},() => {router.replace("/dashboard");router.refresh();}); break;
       case "verify":
         await send("auth/verify-email",{token:data.get("token")},() => setFinished(true)); break;
       case "forgot":
@@ -149,6 +151,9 @@ export function IdentityForm({kind,organization}: {kind:Kind; organization?:Orga
       </label>}
       {tokenFlow && <label>{kind === "verify" ? "Код подтверждения" : "Код восстановления"}
         <input type="password" autoComplete="off" name="token" ref={tokenInput} required/>
+      </label>}
+      {kind==="login"&&needsFactor&&<label>Код приложения или резервный код
+        <input name="factor" autoComplete="one-time-code" maxLength={43} required autoFocus/>
       </label>}
       {(newPassword || kind === "login") && <div className="identity-password">
         <label htmlFor="identity-password">Пароль</label>

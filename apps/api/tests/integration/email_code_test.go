@@ -5,8 +5,13 @@ package integration
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base32"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -277,6 +282,88 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 	if w := request("GET", "auth/privacy", nil, other, "", ""); w.Code != 200 || bytes.Contains(w.Body.Bytes(), []byte("deletion")) {
 		t.Fatal("privacy history leaked", w.Code)
 	}
+	t.Run("mfa-enrollment-recovery-and-password-reset", func(t *testing.T) {
+		_, old, csrf, err := service.Login(ctx, legacyEmail, legacyPassword, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := service.Authenticate(ctx, old)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := request("POST", "auth/mfa", map[string]string{}, old, "", cfg.Origin); w.Code != 403 {
+			t.Fatal("MFA CSRF", w.Code)
+		}
+		if w := request("GET", "auth/mfa", nil, old, "", ""); w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte("false")) {
+			t.Fatal("MFA status", w.Code, w.Body.String())
+		}
+		key, _, err := service.EnrollMFA(ctx, session, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		secret, err := base32.StdEncoding.WithPadding(base32.NoPadding).DecodeString(key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var counter [8]byte
+		binary.BigEndian.PutUint64(counter[:], uint64(time.Now().Unix()/30))
+		mac := hmac.New(sha1.New, secret)
+		mac.Write(counter[:])
+		digest := mac.Sum(nil)
+		offset := digest[19] & 15
+		code := fmt.Sprintf("%06d", (binary.BigEndian.Uint32(digest[offset:])&0x7fffffff)%1000000)
+		w := request("POST", "auth/mfa", map[string]string{"code": code}, old, csrf, cfg.Origin)
+		var receipt struct {
+			Codes []string `json:"recovery_codes"`
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &receipt) != nil || len(receipt.Codes) != 10 {
+			t.Fatal("MFA enable", w.Code)
+		}
+		_, err = service.Authenticate(ctx, old)
+		checkError(err, "UNAUTHENTICATED")
+		_, _, _, err = service.Login(ctx, legacyEmail, legacyPassword, "")
+		checkError(err, "MFA_REQUIRED")
+		_, _, _, err = service.Login(ctx, legacyEmail, legacyPassword, "", code)
+		checkError(err, "INVALID_MFA")
+		if _, _, _, err = service.Login(ctx, legacyEmail, legacyPassword, "", receipt.Codes[0]); err != nil {
+			t.Fatal(err)
+		}
+		_, _, _, err = service.Login(ctx, legacyEmail, legacyPassword, "", receipt.Codes[0])
+		checkError(err, "INVALID_MFA")
+		if _, err = admin.Exec(ctx, "UPDATE platform.email_login_challenges SET sent_at=now()-interval '2 minutes' WHERE id=$1", legacyID); err != nil {
+			t.Fatal(err)
+		}
+		next, err := service.RequestEmailCode(ctx, legacyEmail)
+		if err != nil {
+			t.Fatal(err)
+		}
+		otp := mailCode(legacyEmail)
+		_, _, _, err = service.VerifyEmailCode(ctx, legacyEmail, next, otp, "", "")
+		checkError(err, "MFA_REQUIRED")
+		_, other, _, err = service.VerifyEmailCode(ctx, legacyEmail, next, otp, "", "", receipt.Codes[1])
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Password recovery rotates sessions and leaves the enrolled factor required.
+		reset := auth.Token()
+		if _, err = admin.Exec(ctx, `INSERT INTO platform.password_reset_tokens(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,now()+interval '10 minutes')`, auth.UUID(), session.User.ID, auth.Hash(reset)); err != nil {
+			t.Fatal(err)
+		}
+		replacement := "Synthetic-Replacement-Password-123!"
+		if err = service.ResetPassword(ctx, reset, replacement); err != nil {
+			t.Fatal(err)
+		}
+		_, err = service.Authenticate(ctx, other)
+		checkError(err, "UNAUTHENTICATED")
+		_, _, _, err = service.Login(ctx, legacyEmail, replacement, "")
+		checkError(err, "MFA_REQUIRED")
+		_, other, _, err = service.Login(ctx, legacyEmail, replacement, "", receipt.Codes[2])
+		if err != nil {
+			t.Fatal(err)
+		}
+
+	})
+
 	draft := auth.OnboardingDraft{Description: "Магазин электроники", Status: "draft"}
 	if w = request("PUT", "auth/onboarding", draft, token, "", cfg.Origin); w.Code != 403 {
 		t.Fatal("onboarding CSRF", w.Code)

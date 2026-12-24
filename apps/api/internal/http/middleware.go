@@ -71,6 +71,16 @@ func middleware(next http.Handler, log *slog.Logger, timeout time.Duration, maxB
 		tracked := &responseWriter{ResponseWriter: w}
 		start := time.Now()
 		defer func() {
+			if tracked.status >= 400 {
+				switch {
+				case strings.HasPrefix(r.URL.Path, "/api/v1/auth/"):
+					log.Info("security_rejection", "area", "identity", "status", tracked.status, "request_id", id)
+				case strings.HasPrefix(r.URL.Path, "/api/v1/webhooks/"):
+					log.Info("security_rejection", "area", "webhook", "status", tracked.status, "request_id", id)
+				case strings.HasPrefix(r.URL.Path, "/api/v1/organizations/") && (tracked.status == 403 || tracked.status == 429):
+					log.Info("security_rejection", "area", "organization", "status", tracked.status, "request_id", id)
+				}
+			}
 			log.Info("http_request", "method", r.Method, "status", tracked.status, "request_id", id, "duration_ms", time.Since(start).Milliseconds())
 		}()
 		limit := maxBody

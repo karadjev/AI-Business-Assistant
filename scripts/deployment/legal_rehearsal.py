@@ -9,8 +9,8 @@ import uuid
 def check(ops,base):
     project = base[-1]
     ops.require(re.fullmatch(r"aba-private-restore-[0-9a-f]{12}", project)
-                and base[-2] == "-p" and ops.rehearsal.snapshot(base)["schema"] == 51,
-                "Telegram probe requires the isolated schema 51 restore project")
+                and base[-2] == "-p" and ops.rehearsal.snapshot(base)["schema"] in (51, 52),
+                "Telegram probe requires the isolated legal release restore project")
     config = json.loads(ops.invoke(base + ["config", "--format", "json"]))
     for service in ("api", "worker"):
         env = config["services"][service]["environment"]

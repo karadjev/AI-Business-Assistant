@@ -68,7 +68,7 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 	}
 	register := func(path, method string, protected bool, h func(http.ResponseWriter, *http.Request, auth.Session)) {
 		pattern := path
-		if path == "/api/v1/auth/onboarding" || path == "/api/v1/auth/privacy" {
+		if path == "/api/v1/auth/onboarding" || path == "/api/v1/auth/privacy" || path == "/api/v1/auth/mfa" {
 			pattern = method + " " + path
 		}
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -163,12 +163,13 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 			Email        string `json:"email"`
 			Challenge    string `json:"challenge"`
 			Code         string `json:"code"`
+			Factor       string `json:"factor"`
 			LegalVersion string `json:"legal_version"`
 		}
 		if !decode(w, r, &in) || !publicLimit(w, r, "email-code-verify", "all", 40) {
 			return
 		}
-		user, t, c, err := s.VerifyEmailCode(r.Context(), in.Email, in.Challenge, in.Code, in.LegalVersion, token(r))
+		user, t, c, err := s.VerifyEmailCode(r.Context(), in.Email, in.Challenge, in.Code, in.LegalVersion, token(r), in.Factor)
 		if err != nil {
 			fail(w, r, err)
 			return
@@ -318,18 +319,41 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 	register("/api/v1/auth/login", "POST", false, func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 		var in struct {
 			Email    string `json:"email"`
+			Factor   string `json:"factor"`
 			Password string `json:"password"`
 		}
 		if !decode(w, r, &in) || !publicLimit(w, r, "login", in.Email, 5) {
 			return
 		}
-		user, t, c, e := s.Login(r.Context(), in.Email, in.Password, token(r))
+		user, t, c, e := s.Login(r.Context(), in.Email, in.Password, token(r), in.Factor)
 		if e != nil {
 			fail(w, r, e)
 			return
 		}
 		setSession(w, t, c)
 		writeJSON(w, 200, map[string]any{"user": user})
+	})
+	register("/api/v1/auth/mfa", "GET", true, func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+		enabled, err := s.MFAEnabled(r.Context(), session.User.ID)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		writeJSON(w, 200, map[string]bool{"enabled": enabled})
+	})
+	register("/api/v1/auth/mfa", "POST", true, func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+		var in struct {
+			Code string `json:"code"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		key, recovery, err := s.EnrollMFA(r.Context(), session, in.Code)
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"key": key, "recovery_codes": recovery})
 	})
 	register("/api/v1/auth/me", "GET", true, func(w http.ResponseWriter, r *http.Request, session auth.Session) {
 		writeJSON(w, 200, map[string]any{"user": session.User})

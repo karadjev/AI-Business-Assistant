@@ -261,7 +261,7 @@ func (s *Service) ResetPassword(ctx context.Context, token, password string) err
 	return nil
 }
 
-func (s *Service) Login(ctx context.Context, email, password, previous string) (User, string, string, error) {
+func (s *Service) Login(ctx context.Context, email, password, previous string, factor ...string) (User, string, string, error) {
 	normalized, e := Email(email)
 	if e != nil || !PasswordValid(password) {
 		return User{}, "", "", Failure(401, "INVALID_CREDENTIALS", "Неверные данные или email ещё не подтверждён")
@@ -290,6 +290,17 @@ func (s *Service) Login(ctx context.Context, email, password, previous string) (
 		return User{}, "", "", Unavailable()
 	}
 	defer tx.Rollback(ctx)
+	var currentHash string
+	if e = tx.QueryRow(ctx, "SELECT password_hash FROM platform.users WHERE id=$1 AND email_verified_at IS NOT NULL FOR UPDATE", user.ID).Scan(&currentHash); e != nil || currentHash != hash {
+		return User{}, "", "", Failure(401, "INVALID_CREDENTIALS", "Неверные данные или email ещё не подтверждён")
+	}
+	code := ""
+	if len(factor) == 1 {
+		code = factor[0]
+	}
+	if e = s.verifyFactor(ctx, tx, user.ID, code); e != nil {
+		return User{}, "", "", e
+	}
 	token, csrf, e := s.createSession(ctx, tx, user.ID, previous)
 	if e != nil {
 		return User{}, "", "", e

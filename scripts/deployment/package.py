@@ -18,7 +18,7 @@ BASES = {
     'proxy': 'nginx:1.30.7-alpine@sha256:caf4e1e032a20f9c3c5e28fc7f25ffd768ad8677b4975c54193075997b3a97e3',
     'mailpit': 'axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e',
 }
-REQUIRED_GO_VERSION = 'go1.26.11'
+REQUIRED_GO_VERSION = 'go1.26.12'
 # The pinned official image also used by the source Dockerfile reads build metadata.
 GO_INSPECTOR = 'sha256:23f198931d4bd83b4f5a613bd75656257ae8bf832dcbc2db80e1050b5219ca2a'
 GO_PARTS = ('api', 'worker', 'migrate', 'healthcheck', 'runtime-entrypoint')
@@ -86,6 +86,7 @@ def main():
     p.add_argument('--artifacts', required=True, type=Path)
     p.add_argument('--output', required=True, type=Path)
     p.add_argument('--export-images', action='store_true')
+    p.add_argument('--sbom', action='store_true', help='include local Trivy CycloneDX inventories for packaged images')
     a = p.parse_args()
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,47}', a.release) or not re.fullmatch(r'aba-[a-z0-9-]+', a.web_volume):
         p.error('invalid release or dedicated ABA build volume')
@@ -141,7 +142,7 @@ fs.cpSync('/input','/output/web',{recursive:true,filter:f=>{
     shutil.copytree(FILES, config / 'deployment')
     shutil.copytree(REPO / 'scripts/deployment', a.output / 'scripts/deployment', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     (a.output / 'docs').mkdir()
-    for name in ('ABA028_LEGAL_RELEASE.md', 'STAGE_12A_DEPLOYMENT_READINESS.md', 'VPS_DEPLOYMENT_RUNBOOK.md',
+    for name in ('ABA028_LEGAL_RELEASE.md', 'ABA029_SECURITY_GATE.md', 'STAGE_12A_DEPLOYMENT_READINESS.md', 'VPS_DEPLOYMENT_RUNBOOK.md',
                  'VPS_DEPLOYMENT_READINESS.md', 'VPS_INSTALLATION.md', 'VPS_OPERATIONS.md',
                  'VPS_SECURITY.md', 'VPS_BACKUP_RECOVERY.md', 'VPS_LAUNCH_GATE.md',
                  'STAGE_12B_FINAL_DEPLOYMENT_VERIFICATION.md',
@@ -154,6 +155,14 @@ fs.cpSync('/input','/output/web',{recursive:true,filter:f=>{
         for file in sorted(base.rglob('*')):
             if file.is_file() and not file.is_symlink():
                 hashes[str(file.relative_to(a.output))] = hashlib.sha256(file.read_bytes()).hexdigest()
+    if a.sbom:
+        directory = a.output / 'sbom'
+        directory.mkdir()
+        for role, digest in sorted(images.items()):
+            output = directory / (role + '.cdx.json')
+            run(['trivy', 'image', '--image-src', 'docker', '--offline-scan', '--skip-db-update',
+                 '--format', 'cyclonedx', '--output', str(output), digest])
+            hashes[str(output.relative_to(a.output))] = hashlib.sha256(output.read_bytes()).hexdigest()
     proof = json.loads((context / 'web' / 'web' / '.next' / 'aba-build-proof.json').read_text())
     manifest = {'schema': 1, 'release': a.release, 'platform': 'linux/amd64', 'images': images,
                 'web_proof': proof, 'files': hashes, 'database_schema': schema,

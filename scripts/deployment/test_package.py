@@ -8,7 +8,7 @@ import package
 
 class CompilerAdmissionTests(unittest.TestCase):
     def metadata(self, overrides=None, omit=()):
-        versions = {part: 'go1.26.11' for part in package.GO_PARTS}
+        versions = {part: 'go1.26.12' for part in package.GO_PARTS}
         versions.update(overrides or {})
         return '\n'.join('/input/' + part + ': ' + version + '\n\tpath\tsynthetic' for part, version in versions.items() if part not in omit)
 
@@ -27,10 +27,10 @@ class CompilerAdmissionTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     package.parse_go_versions(self.metadata(omit=(part,)))
         with self.assertRaises(ValueError):
-            package.parse_go_versions(self.metadata() + '\n/input/api: go1.26.11')
+            package.parse_go_versions(self.metadata() + '\n/input/api: go1.26.12')
 
     def test_unknown_unreviewed_producer_is_refused(self):
-        for version in ('devel go1.28', 'go1.27.4', 'go1.26.11 unsafe', ''):
+        for version in ('devel go1.28', 'go1.27.4', 'go1.26.12 unsafe', ''):
             with self.subTest(version=version):
                 with self.assertRaises(ValueError):
                     package.parse_go_versions(self.metadata({'api': version}))
