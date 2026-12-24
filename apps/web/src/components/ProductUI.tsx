@@ -12,7 +12,7 @@ const paths = {
   chat:"M4 4h16v12H9l-5 4Z M8 8h8 M8 12h5",
   orders:"M7 4h10v3H7Z M5 6H4v15h16V6h-1 M8 12h8 M8 16h5",
   catalog:"M3 3h7v7H3Z M14 3h7v7h-7Z M3 14h7v7H3Z M14 14h7v7h-7Z",
-  ai:"m12 3 2.5 6.5L21 12l-6.5 2.5L12 21l-2.5-6.5L3 12l6.5-2.5Z",
+  ai:"M3 8a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z M9 6V3h6v3 M3 11l9 2 9-2 M12 12v3",
   settings:"M4 7h16 M4 17h16 M8 4v6 M16 14v6",
   arrow:"M4 12h16 m-6-6 6 6-6 6",
   channels:"M5 5h5v5H5Z M14 14h5v5h-5Z M10 7h7v7 M7 10v7h7",

@@ -1,0 +1,327 @@
+/* ABA-030: original Electric Blue styling; reference behavior only.
+   Open UI 1641945550 (selection) and 1188853640 (pricing).
+   All changes scoped to public pages; no dashboard, auth or API effects. */
+.openui-home {
+  max-width: 1540px;
+}
+body:has(.openui-home) {
+  background: var(--bg);
+}
+body:has(.openui-home) :is(.approved-header,.public-footer) {
+  background: var(--bg);
+}
+.openui-home .approved-hero {
+  grid-template-columns: minmax(0,.82fr) minmax(0,1.18fr);
+  gap: clamp(24px,4vw,70px);
+  padding-block: clamp(32px,5.8vw,96px) clamp(36px,5.2vw,84px);
+  border-bottom: 1px solid var(--border);
+}
+.openui-home .approved-hero h1 {
+  font-size: clamp(36px,4.35vw,76px);
+  line-height: 1.02;
+  letter-spacing: -.055em;
+  margin-block: 18px 22px;
+}
+.openui-home .hero-description {
+  max-width: 43ch;
+  font-size: clamp(16px,1.3vw,20px);
+  line-height: 1.55;
+  color: var(--muted);
+}
+.openui-overline {
+  color: var(--accent);
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 720;
+  letter-spacing: .075em;
+  text-transform: uppercase;
+}
+.openui-home .hero-actions {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.openui-home .approved-hero .hero-actions .button {
+  min-height: 50px;
+  font-size: 15px;
+  padding: 12px 19px;
+  gap: 9px;
+}
+.openui-home .approved-hero .hero-actions .button.secondary svg {
+  fill: none;
+}
+.openui-home .hero-benefits {
+  margin-top: 20px;
+}
+.openui-preview-shell {
+  min-width: 0;
+  padding: clamp(12px,2.1vw,34px);
+  border: 1px solid var(--border);
+  border-radius: 30px;
+  background: radial-gradient(ellipse at 18% 0%, var(--soft), transparent 70%), var(--surface-muted);
+  box-shadow: 0 24px 70px -55px var(--accent);
+}
+.openui-preview-shell .public-dashboard-preview {
+  border-radius: 15px;
+  border: 1px solid var(--control-border);
+  box-shadow: 0 16px 42px -30px #0006;
+}
+.openui-team-section {
+  margin-block: clamp(42px,5.8vw,92px);
+  scroll-margin-top: 24px;
+}
+.openui-section-heading {
+  display:flex;
+  align-items:end;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap: 16px;
+  margin-bottom: 23px;
+}
+.openui-section-heading h2 {
+  font-size:clamp(28px,3vw,44px);
+  line-height:1.13;
+  letter-spacing:-.04em;
+  font-weight:750;
+}
+.openui-section-heading p {
+  margin-top:8px;
+  max-width: 57ch;
+}
+.openui-text-link {
+  display:inline-flex;
+  align-items:center;
+  gap:8px;
+  color:var(--accent);
+  min-height:44px;
+  font-size:14px;
+  font-weight:700;
+}
+.openui-agent-showcase {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1.28fr);
+  gap:clamp(14px,2.2vw,30px);
+  border:1px solid var(--border);
+  padding:clamp(12px,2vw,26px);
+  border-radius:26px;
+  background:var(--surface);
+  min-width:0;
+}
+.openui-agent-tabs {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:8px;
+  align-content:start;
+  min-width:0;
+}
+.openui-agent-tab {
+  display:grid;
+  grid-template-columns:42px minmax(0,1fr) 18px;
+  gap:12px;
+  align-items:center;
+  padding:9px 13px;
+  min-height:62px;
+  width:100%;
+  text-align:left;
+  border-radius:13px;
+  border:1px solid transparent;
+  background:transparent;
+  font-size:15px;
+  font-weight:700;
+  letter-spacing:-.015em;
+  transition:background-color .18s ease,border-color .18s ease,color .18s ease;
+}
+.openui-agent-tab > svg {
+  color:var(--muted);
+  width:18px;
+  height:18px;
+}
+.openui-agent-tab[aria-selected=true] {
+  background:var(--soft);
+  border-color:var(--accent);
+  color:var(--accent);
+}
+.openui-agent-tab[aria-selected=true] > svg {
+  color:var(--accent);
+}
+.openui-agent-icon {
+  display:grid;
+  width:42px;height:42px;
+  place-items:center;
+  color:var(--accent);
+  background:var(--surface-muted);
+  border-radius:11px;
+}
+.openui-agent-tab[aria-selected=true] .openui-agent-icon {
+  background:#0867d2;
+  color:#fff;
+}
+.openui-agent-detail {
+  display:flex;
+  flex-direction:column;
+  justify-content:space-between;
+  align-items:flex-start;
+  gap:20px;
+  min-width:0;
+  padding:clamp(20px,3vw,42px);
+  border:1px solid var(--border);
+  border-radius:20px;
+  background:radial-gradient(ellipse at 96% 0%, var(--soft), transparent 65%), var(--bg);
+}
+.openui-agent-detail-content {
+  width:100%;
+  animation:openui-detail-in .18s ease-out both;
+}
+@keyframes openui-detail-in {
+  from{opacity:.55;transform:translateY(4px);}
+  to{opacity:1;transform:translateY(0);}
+}
+.openui-agent-detail-top {
+  display:flex;
+  align-items:center;
+  gap:17px;
+  min-width:0;
+}
+.openui-agent-symbol {
+  width:76px;height:76px;flex:none;
+  border-radius:20px;
+  display:grid;place-items:center;
+  background:var(--soft);
+  color:var(--accent);
+  border:1px solid var(--border);
+}
+.openui-agent-symbol svg {width:38px;height:38px;}
+.openui-agent-detail h3 {
+  font-size:clamp(24px,2.55vw,38px);
+  letter-spacing:-.045em;
+  line-height:1.12;
+  margin:4px 0 0;
+  overflow-wrap:anywhere;
+}
+.openui-agent-role {
+  font-size:clamp(15px,1.28vw,18px);
+  color:var(--text);
+  margin:18px 0 22px;
+  max-width:44ch;
+}
+.openui-example {
+  min-width:0;
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:15px;
+  padding:16px;
+}
+.openui-example-request,.openui-example-result,.openui-boundary {
+  display:flex;
+  align-items:flex-start;
+  gap:10px;
+}
+.openui-example-request {
+  margin:10px 0;
+  border-bottom:1px solid var(--border);
+  padding-bottom:12px;
+  color:var(--text);
+  font-weight:650;
+}
+.openui-example-result {color:var(--text);}
+.openui-example :is(.openui-example-request,.openui-example-result) svg,.openui-boundary svg {
+  flex:none;
+  width:20px;
+  color:var(--accent);
+}
+.openui-boundary {font-size:13px;margin-top:18px;}
+.openui-agent-cta {min-height:44px;}
+.openui-disclaimer {font-size:13px;margin-top:12px;color:var(--muted);}
+.openui-home .home-capabilities {margin-top:0;}
+.openui-home .capabilities-heading {text-align:left;}
+.openui-home .capabilities-heading h2 {max-width:28ch;}
+.openui-home .approved-highlight {
+  background:var(--surface);
+  border-color:var(--border);
+  border-radius:18px;
+  padding:clamp(16px,1.85vw,27px);
+  transition:background-color .18s ease,border-color .18s ease;
+}
+.openui-home .approved-highlight:hover {border-color:var(--accent);text-decoration:none;background:var(--soft);}
+.openui-home .approved-home-details .panel {border-radius:18px;padding:clamp(18px,2vw,30px);}
+
+/* Plan and product controls preserve native radio/checkbox semantics and original state. */
+.openui-pricing {
+  display:grid;
+  grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);
+  gap: 24px;
+  align-items:start;
+}
+.openui-pricing > .subscription-fieldset:first-child {grid-column:1/-1;}
+.openui-pricing .subscription-plans {gap:16px;}
+.openui-pricing .subscription-choice {
+  border-radius:18px;
+  background:var(--surface);
+  transition:border-color .18s ease,background-color .18s ease;
+}
+.openui-pricing .subscription-choice:has(input:checked) {
+  border-color:var(--accent);
+  background:var(--soft);
+}
+.openui-pricing .subscription-plans .subscription-choice {
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  min-height:210px;
+}
+.openui-pricing .subscription-plans .subscription-choice strong {font-size:clamp(20px,2.4vw,32px);line-height:1.1;letter-spacing:-.035em;}
+.openui-pricing .openui-plan-price {font-size:clamp(26px,3vw,38px);font-weight:750;color:var(--text);line-height:1.2;letter-spacing:-.035em;}
+.openui-pricing .openui-plan-price small {display:block;font-weight:400;font-size:13px;letter-spacing:0;}
+.openui-pricing .subscription-agent-options .agent-grid {grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;}
+.openui-pricing .subscription-agent-options .subscription-choice {min-height:190px;padding:18px 45px 18px 18px;gap:7px;}
+.openui-pricing .subscription-summary {
+  display:flex;flex-direction:column;
+  align-items:stretch;
+  justify-content:flex-start;
+  gap:12px;
+  position:sticky;
+  top:20px;
+  border:1px solid var(--border);
+  border-radius:18px;
+  background:radial-gradient(ellipse at 95% 0%, var(--soft), transparent 80%),var(--surface);
+  padding:clamp(18px,2.2vw,26px);
+  margin-top:36px;
+  min-width:0;
+}
+.openui-pricing .subscription-summary > div {flex:0 1 auto;min-width:0;}
+.openui-pricing .openui-summary-label {display:block;font-size:13px;font-weight:600;color:var(--muted);margin-bottom:8px;}
+.openui-pricing .subscription-summary [role=status] strong {display:block;font-size:clamp(24px,2.6vw,36px);line-height:1.12;letter-spacing:-.04em;}
+.openui-pricing .subscription-summary .subscription-actions {display:grid;grid-template-columns:minmax(0,1fr);gap:10px;}
+.openui-pricing .subscription-summary .button {white-space:normal;min-height:44px;text-align:center;}
+.openui-pricing fieldset:disabled .subscription-choice {opacity:.85;}
+@media (max-width:1050px) {
+  .openui-home .approved-hero {grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);gap:24px;}
+  .openui-agent-showcase {grid-template-columns:minmax(0,.9fr) minmax(0,1.1fr);}
+}
+@media (max-width:800px) {
+  .openui-home .approved-hero,.openui-agent-showcase,.openui-pricing {grid-template-columns:minmax(0,1fr);}
+  .openui-home .approved-hero h1 {font-size:clamp(35px,7vw,54px);}
+  .openui-home .approved-hero {padding-block:32px 38px;}
+  .openui-preview-shell {padding:12px;border-radius:20px;}
+  .openui-agent-tabs {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .openui-agent-tab {grid-template-columns:32px minmax(0,1fr);gap:7px;padding:8px;font-size:13px;min-height:54px;}
+  .openui-agent-tab > svg {display:none;}
+  .openui-agent-icon {width:32px;height:32px;}
+  .openui-agent-icon svg {width:18px;height:18px;}
+  .openui-pricing .subscription-summary {position:static;margin-top:0;}
+}
+@media (max-width:480px) {
+  .openui-home .hero-actions .button {flex:1 1 100%;}
+  .openui-agent-showcase {padding:9px;border-radius:18px;gap:12px;}
+  .openui-agent-detail {padding:16px;border-radius:13px;}
+  .openui-agent-symbol {width:56px;height:56px;border-radius:14px;}
+  .openui-agent-symbol svg {width:28px;height:28px;}
+  .openui-agent-detail h3 {font-size:24px;}
+  .openui-agent-detail-top {gap:12px;}
+  .openui-home .approved-highlights,.openui-pricing .subscription-agent-options .agent-grid {grid-template-columns:minmax(0,1fr);}
+  .openui-pricing .subscription-agent-options .subscription-choice {min-height:auto;}
+  .openui-pricing .subscription-plans .subscription-choice {min-height:auto;}
+}
+@media (prefers-reduced-motion: reduce) {
+  .openui-agent-detail-content {animation:none;}
+  .openui-agent-tab,.openui-home .approved-highlight,.openui-pricing .subscription-choice {transition:none;}
+}

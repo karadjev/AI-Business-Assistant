@@ -1,7 +1,7 @@
 import {expect, test} from "@playwright/test";
 
 const publicPages = [
-  ["/","Главная",/ИИ-ассистенты для роста вашего/], ["/features","Возможности",/^Возможности$/],
+  ["/","Главная",/Весь бизнес в одном окне/], ["/features","Возможности",/^Возможности$/],
   ["/solutions","Решения",/^Решения$/], ["/pricing","Тарифы",/^Тарифы$/],
   ["/resources","Ресурсы",/^Ресурсы$/],
 ] as const;
@@ -29,17 +29,21 @@ test("публичная навигация, прямые URL, история и
   await page.getByRole("link",{name:"Состояние системы",exact:true}).first().click();
   await expect(page).toHaveURL(/\/status$/);
   await nav.getByRole("link",{name:"Тарифы",exact:true}).click();
-  for(const plan of ["Стандартный","Индивидуальный"]) {
-    await page.getByRole("link",{name:`Условия плана «${plan}» в кабинете`,exact:true}).click();
+  await expect(page.getByRole("heading",{level:1,name:"Тарифы",exact:true})).toBeVisible();
+  await expect(page.getByRole("radio")).toHaveCount(2);
+  for(const plan of ["Полный бизнес","Индивидуальная подписка"]) {
+    await page.getByRole("radio",{name:new RegExp(plan)}).check();
+    await page.getByRole("link",{name:"Продолжить в кабинете",exact:true}).click();
     await expect(page).toHaveURL(/\/login/);
     await page.goBack();
     await expect(page).toHaveURL(/\/pricing$/);
   }
-  await page.getByRole("link",{name:"Посмотреть сценарий пилота",exact:true}).click();
+  await page.goto("/");
+  await page.getByRole("link",{name:"Как получить доступ",exact:true}).click();
   await expect(page).toHaveURL(/\/resources#demo$/);
   await page.goto("/");
   await expect(page.getByRole("link",{name:"Зарегистрироваться",exact:true})).toHaveCount(1);
-  await expect(page.locator("#channels").getByRole("link")).toHaveCount(0);
+  await expect(page.locator("#channels").getByRole("link")).toHaveAttribute("href","/resources#integrations");
   await page.getByRole("link",{name:"Посмотреть демо",exact:true}).click();
   await expect(page).toHaveURL(/\/login$/);
   expect((await request.get("/login")).headers()["x-robots-tag"]).toBe("noindex, nofollow");

@@ -17,7 +17,7 @@ export default async function Pricing() {
     if (response.ok) plans = await response.json();
   } catch { /* Render the catalog unavailable state. */ }
   return <PublicPage title={title} description={description}>
-    {plans ? <SubscriptionPicker marketplace={plans}/> :
+    {plans ? <SubscriptionPicker marketplace={plans} appearance="public"/> :
       <p role="status" className="public-card">Тарифы временно недоступны. Обновите страницу через несколько минут.</p>}
   </PublicPage>;
 }

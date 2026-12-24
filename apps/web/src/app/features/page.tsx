@@ -1,6 +1,6 @@
-import {AgentIcon, Icon, type IconName} from "@/components/ProductUI";
+import {Icon, type IconName} from "@/components/ProductUI";
 import {PublicAction, PublicPage} from "@/components/PublicPage";
-import {intelligenceTeam} from "@/components/IntelligenceCore";
+import {AgentShowcase} from "@/components/AgentShowcase";
 import {publicMetadata} from "@/lib/public-site";
 
 const title = "Возможности";
@@ -18,9 +18,8 @@ export default function Features() {
   return <PublicPage title={title} description={description}>
     <section className="public-section" aria-labelledby="team-title">
       <h2 id="team-title">Семь AI-агентов</h2>
-      <ul className="public-grid agent-grid">{intelligenceTeam.map(agent=><li className="public-card" key={agent.id}>
-        <span className="public-icon"><AgentIcon id={agent.id}/></span><h3>{agent.name}</h3><p>{agent.role}</p>
-      </li>)}</ul>
+      <AgentShowcase/>
+      <p className="openui-disclaimer">Примеры иллюстрируют сценарии продукта. Доступность рабочих операций проверяется отдельно для организации.</p>
     </section>
     <section className="public-section" aria-labelledby="workflows-title">
       <h2 id="workflows-title">Что можно делать в кабинете</h2>

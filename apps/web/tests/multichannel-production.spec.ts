@@ -15,6 +15,9 @@ test('current production: three shops, Telegram and WhatsApp, consent/staff rese
  const owners:Page[]=[];let orderA='';let convA='';const runBase=(Math.floor(Date.now()/1000)%1000000+800000)*10;
  for(let index=0;index<fixture.shops.length;index++){
   const shop=fixture.shops[index];const page=await login(browser,shop.owner);owners.push(page);const root=`/api/v1/organizations/${shop.id}`;
+  await page.goto(`/dashboard/settings?org=${shop.id}`);
+  await page.getByRole("button",{name:/Принять · Поручение/}).click();
+  await expect(page.getByText("Действие зарегистрировано.")).toBeVisible();
   await page.goto(`/dashboard/products?org=${shop.id}`);await expect(page.getByRole('link',{name:'Synthetic Galaxy P8D',exact:true})).toBeVisible();
   const products=await (await page.request.get(root+'/products')).json();expect(products.items).toHaveLength(1);
   const stock=async()=>{const x=await (await page.request.get(root+'/inventory')).json();return x.items.find((i:{variant_id:string})=>i.variant_id===shop.variant)};

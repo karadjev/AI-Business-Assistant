@@ -4,8 +4,8 @@ import Link from "next/link";
 import {usePathname} from "next/navigation";
 import {useRef} from "react";
 import {publicNavigation} from "@/lib/public-site";
-import {BrandMark} from "./BrandMark";
 import {Icon} from "./ProductUI";
+import {BrandMark} from "./BrandMark";
 import {ThemeSwitch} from "./ThemeSwitch";
 
 export function Header() {
@@ -25,13 +25,15 @@ export function Header() {
         menu.current.querySelector("summary")?.focus();
       }
     }}>
-      <summary>Меню <Icon name="chevron"/></summary>
-      <nav aria-label="Основная навигация">{links}</nav>
+      <summary aria-label="Меню"><Icon name="menu"/></summary>
+      <nav aria-label="Основная навигация">{links}
+        <Link prefetch={false} href="/register" onClick={()=>{if(menu.current)menu.current.open=false;}}>Создать кабинет</Link>
+      </nav>
     </details>
     <div className="public-header-actions">
       <ThemeSwitch/>
       <Link prefetch={false} className="button secondary" href="/login">Войти</Link>
-      <Link prefetch={false} className="button primary" href="/register">Зарегистрироваться <Icon name="arrow"/></Link>
+      <Link prefetch={false} className="button primary" href="/register">Зарегистрироваться</Link>
     </div>
   </header>;
 }

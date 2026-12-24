@@ -22,6 +22,9 @@ test('current production onboarding: synthetic Excel preview confirmation replay
  await upload();await expect(wizard.getByRole('status').filter({hasText:'без изменений: 6;'})).toBeVisible();await wizard.getByRole('button',{name:'Отменить импорт',exact:true}).click();await expect(wizard.getByRole('status').filter({hasText:'Импорт отменён'})).toBeVisible();
  const products=await (await page.request.get(root+'/products')).json();const imported=products.items.find((p:{name:string})=>p.name==='iPhone — SYNTHETIC');const detail=await (await page.request.get(root+'/products/'+imported.id)).json();const v=detail.variants[0];expect(v.catalog_source).toBe('EXCEL');
  expect((await send(page,root+'/variants/'+v.id,'PATCH',{sku:v.sku,variant_name:v.variant_name,attributes:v.attributes,price_amount:1,currency_code:'RUB',expected_version:v.version})).status()).toBe(409);
+ await page.goto(`/dashboard/settings?org=${shop.id}`);
+ await page.getByRole("button",{name:/Принять · Поручение/}).click();
+ await expect(page.getByText("Действие зарегистрировано.")).toBeVisible();
  // Configure the test bot using an identifier unique to this synthetic shop.
  const botID=Number.parseInt(shop.id.replaceAll('-','').slice(-10),16);
  await page.goto(`/dashboard/integrations/telegram?org=${shop.id}`);await page.getByLabel('Данные подключения (например, mock:10001)').fill(`mock:${botID}`);await page.getByRole('button',{name:'Проверить и подключить',exact:true}).click();await expect(page.getByText(`@mock_shop_${botID}_bot`)).toBeVisible();

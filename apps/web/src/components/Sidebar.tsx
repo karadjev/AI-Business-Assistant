@@ -87,6 +87,14 @@ export function Sidebar({organizations}: {organizations:Organization[]}) {
       <Link prefetch={false} className="workspace-identity" href={href("")} title="AI Business Assistant"><span className="workspace-monogram"><BrandMark/></span><span><strong>AI Business</strong><small>Assistant</small></span></Link>
       <button className="sidebar-collapse" type="button" aria-label={collapsed ? "Развернуть навигацию" : "Свернуть навигацию"} aria-expanded={!collapsed} aria-controls="sidebar-primary sidebar-extra" onClick={() => setCollapsed(value => !value)}><Icon name="chevron"/></button>
     </div>
+    <details className="workspace-org-picker" ref={orgPicker}>
+      <summary title={active?.name ?? "Организации"}><Icon name="home"/><span>{active?.name ?? "Организации"}</span><Icon name="chevron"/></summary>
+      <nav aria-label="Переключить организацию">
+        {organizations.map(org => <Link prefetch={false} key={org.id} href={`/dashboard?org=${org.id}`} aria-current={org.id === active?.id ? "true" : undefined} onClick={() => {if (orgPicker.current) orgPicker.current.open = false;}}>{org.name}</Link>)}
+        <Link prefetch={false} href="/dashboard/organizations" onClick={() => {if (orgPicker.current) orgPicker.current.open = false;}}>Все организации</Link>
+      </nav>
+    </details>
+    <button type="button" className="sidebar-palette" aria-label="Быстрый переход" aria-keyshortcuts="Control+K Meta+K" onClick={() => {setQuery("");dialog.current?.showModal();}}><Icon name="search"/><span>Быстрый переход</span><kbd aria-hidden="true"/></button>
     <nav id="sidebar-primary" className="primary-nav" aria-label="Основные разделы">{main.map(entry=>item(entry))}</nav>
     <nav ref={mobileNav} className="mobile-bottom-nav" aria-label="Нижняя навигация">
       {mobile.map(entry=>{
@@ -100,14 +108,6 @@ export function Sidebar({organizations}: {organizations:Organization[]}) {
         </Link>;
       })}
     </nav>
-    <details className="workspace-org-picker" ref={orgPicker}>
-      <summary title={active?.name ?? "Организации"}><Icon name="home"/><span>{active?.name ?? "Организации"}</span><Icon name="chevron"/></summary>
-      <nav aria-label="Переключить организацию">
-        {organizations.map(org => <Link prefetch={false} key={org.id} href={`/dashboard?org=${org.id}`} aria-current={org.id === active?.id ? "true" : undefined} onClick={() => {if (orgPicker.current) orgPicker.current.open = false;}}>{org.name}</Link>)}
-        <Link prefetch={false} href="/dashboard/organizations" onClick={() => {if (orgPicker.current) orgPicker.current.open = false;}}>Все организации</Link>
-      </nav>
-    </details>
-    <button type="button" className="sidebar-palette" aria-label="Быстрый переход" aria-keyshortcuts="Control+K Meta+K" onClick={() => {setQuery("");dialog.current?.showModal();}}><Icon name="search"/><span>Быстрый переход</span><kbd aria-hidden="true"/></button>
     <details id="sidebar-extra" ref={more} className="secondary-nav" onKeyDown={event => {
       if (event.key === "Escape" && more.current?.open) {more.current.open = false;more.current.querySelector("summary")?.focus();}
     }}>

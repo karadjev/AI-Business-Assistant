@@ -51,33 +51,28 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
   const workshopPending = workshop ? workshop.approvals + workshop.marketing_pending : 0;
   const hasTasks = Boolean(waiting?.length || tasks.length || workshopPending);
   return <main id="main" tabIndex={-1} className="overview overview-polished">
-    <PendingSubscriptionLink org={active.id}/>
-    {billing && (billing.access_model === "full_business" || billing.active_products?.length > 0) &&
-      <p className="overview-profile"><Link href={`${link("team")}#agent-subscription`}>{billing.access_model === "full_business"
-        ? "Активная подписка · Полный бизнес" : `Активные агенты по подписке · ${billing.active_products.length}`}</Link></p>}
-    {draft && owner && <SmartOnboarding key={active.id} initial={draft} org={active}/>}
-    <div className="desktop-overview-intro"><PageIntro title="Главная" description="Обзор работы вашего бизнеса с AI Business Assistant"/></div>
-    <div className="mobile-overview-intro"><PageIntro title="Добро пожаловать!" description={active.name}/></div>
-    <section className="overview-metrics approved-metrics desktop-overview-metrics" aria-label="Показатели организации">
-      <MetricCard title="Обращения" value={conversations?.items.length ?? "—"} caption="В загруженной выборке" href={manages ? link("conversations") : link("integrations")} icon="chat"/>
-      <MetricCard title="Активные диалоги" value={conversations?.items.filter(row=>row.status==="open").length ?? "—"} caption="Открытые в загруженной выборке" href={manages ? link("conversations") : link("integrations")} icon="user"/>
-      <MetricCard title="Выполненные задачи" value={agentTasks?.items.filter(task=>task.status==="completed").length ?? "—"} caption="В загруженной выборке" href={link("command")} icon="check"/>
-      <MetricCard title="Включённые агенты" value={team?.agents.filter(agent=>agent.enabled).length ?? "—"} caption="По настройкам команды" href={link("command")} icon="analytics"/>
+    <div className="desktop-overview-intro"><PageIntro title="Главная"/></div>
+    <div className="mobile-overview-intro"><PageIntro title="Добро пожаловать!"/></div>
+    <section className="overview-welcome shop-context" aria-label="Текущий магазин">
+      <div className="shop-context-copy"><div className="shop-context-meta"><StatusBadge>{active.is_test ? "Тестовый магазин" : "Обычный магазин"}</StatusBadge><span>{owner ? "Владелец" : active.can_manage_orders ? "Сотрудник" : "Просмотр"}</span></div><h2>{active.name}</h2><p>{active.is_test ? "Тестовые данные · реальные отправки отключены" : "Товары и обращения вашего магазина"}</p></div>
+      <div className="shop-context-actions">{owner && active.is_test && <Link className="button secondary overview-profile" prefetch={false} href={`${link("onboarding")}&flow=business`}>Профиль бизнеса</Link>}{list.length > 1 && <details className="store-picker"><summary>Сменить магазин</summary><nav aria-label="Выбор магазина">{list.map(org => <Link prefetch={false} key={org.id} href={`/dashboard?org=${org.id}`} aria-current={org.id === active.id ? "page" : undefined}>{org.name}</Link>)}</nav></details>}<Link prefetch={false} className="button primary" href={manages ? pendingLink : link("products")}>{manages ? "Проверить заказы" : "Открыть товары"}</Link></div>
     </section>
+    {(manages || (owner && active.is_test)) && <section className="overview-metrics approved-metrics desktop-overview-metrics" aria-label="Показатели организации">
+      {manages && <><MetricCard title="Обращения" value={conversations?.items.length ?? "—"} caption="В загруженной выборке" href={link("conversations")} icon="chat"/>
+      <MetricCard title="Активные диалоги" value={conversations?.items.filter(row=>row.status==="open").length ?? "—"} caption="Открытые в выборке" href={link("conversations")} icon="user"/></>}
+      {owner && active.is_test && <><MetricCard title="Выполненные задачи" value={agentTasks?.items.filter(task=>task.status==="completed").length ?? "—"} caption="В загруженной выборке" href={link("command")} icon="check"/>
+      <MetricCard title="Включённые агенты" value={team?.agents.filter(agent=>agent.enabled).length ?? "—"} caption="По настройкам команды" href={link("command")} icon="analytics"/></>}
+    </section>}
     <section className="mobile-overview-metrics" aria-label="Сводка организации">
       {manages && <MetricCard title="Обращения" value={conversations?.items.length ?? "—"} caption="В выборке" href={link("conversations")} icon="chat"/>}
       {manages && <MetricCard title="Заказы и заявки" value={state?.orders ?? "—"} caption="Все статусы" href={link("orders")} icon="orders"/>}
       {manages && <MetricCard title="Активные диалоги" value={conversations?.items.filter(row=>row.status==="open").length ?? "—"} caption="В выборке" href={link("conversations")} icon="user"/>}
+      {owner && active.is_test && <MetricCard title="Выполненные задачи" value={agentTasks?.items.filter(task=>task.status==="completed").length??"—"} caption="В выборке" href={link("command")} icon="check"/>}
       {workshop && <><MetricCard title="Заявки" value={workshop.requests} caption="Автосервис" href={link("workshop")} icon="orders"/>
         <MetricCard title="Клиенты" value={workshop.customers} caption="Автосервис" href={link("workshop")} icon="user"/></>}
       {!manages && <MetricCard title="Товары" value={health?.metrics.products ?? "—"} caption="В каталоге" href={link("products")} icon="catalog"/>}
     </section>
-    <DashboardActivity conversations={conversations?.items??null} agents={team?.agents??null} tasks={agentTasks?.items??null} org={active.id}/>
-    <section className="overview-welcome shop-context" aria-label="Текущий магазин">
-      <div className="shop-context-copy"><div className="shop-context-meta"><StatusBadge>{active.is_test ? "Тестовый магазин" : "Обычный магазин"}</StatusBadge><span>{owner ? "Владелец" : active.can_manage_orders ? "Сотрудник" : "Просмотр"}</span></div><h2>{active.name}</h2><p>{active.is_test ? "Тестовые данные · реальные отправки отключены" : "Товары и обращения вашего магазина"}</p></div>
-      <div className="shop-context-actions">{list.length > 1 && <details className="store-picker"><summary>Сменить магазин</summary><nav aria-label="Выбор магазина">{list.map(org => <Link prefetch={false} key={org.id} href={`/dashboard?org=${org.id}`} aria-current={org.id === active.id ? "page" : undefined}>{org.name}</Link>)}</nav></details>}<Link prefetch={false} className="button primary" href={manages ? pendingLink : link("products")}>{manages ? "Проверить заказы" : "Открыть товары"}</Link></div>
-    </section>
-    {owner && active.is_test && <p className="overview-profile"><Link prefetch={false} href={`${link("onboarding")}&flow=business`}>Проверить профиль бизнеса</Link></p>}
+    <div className={manages ? "aba-brief" : "aba-overview"}>
     <section className={`task-panel priority-panel ${!hasTasks && !unavailable && manages ? "priority-empty" : ""}`} aria-labelledby="attention-title">
       <div className="section-heading"><h2 id="attention-title">Требуют внимания</h2>{manages && <Link prefetch={false} href={pendingLink}>Заказы к подтверждению</Link>}</div>
       {waiting && waiting.length > 0 && <div className="pending-orders">{waiting.slice(0,3).map(order => <Link prefetch={false} className="pending-order" key={order.id} href={link(`orders/${order.id}`)}><span className="order-mini-icon"><Icon name="orders"/></span><span><strong>Заказ №{order.id.slice(0,8)}</strong><small>Ждёт вашего подтверждения</small></span><b>{order.total_amount===null ? "Сумма не согласована" : money(order.total_amount)}</b><span className="pending-order-action">Открыть заказ</span></Link>)}<p className="field-hint">В загруженном списке: {waiting.length}. {waiting.length > 3 ? "Показаны первые 3. " : ""}Товар резервируется только после подтверждения сотрудником.</p></div>}
@@ -89,6 +84,14 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
       {!manages && !hasTasks && !workshop && !unavailable && <p className="field-hint">Проверьте каталог или откройте доступные поручения в Business Manager.</p>}
     </section>
 
+    {(manages || (owner && active.is_test)) && <DashboardActivity showChannels={manages} showTeam={owner && active.is_test} conversations={conversations?.items??null} agents={team?.agents??null} tasks={agentTasks?.items??null} org={active.id}/>}
+    </div>
+
+    <PendingSubscriptionLink org={active.id}/>
+    {billing && (billing.access_model === "full_business" || billing.active_products?.length > 0) &&
+      <p className="overview-profile"><Link href={`${link("team")}#agent-subscription`}>{billing.access_model === "full_business"
+        ? "Активная подписка · Полный бизнес" : `Активные агенты по подписке · ${billing.active_products.length}`}</Link></p>}
+    {draft && owner && <SmartOnboarding key={active.id} initial={draft} org={active}/>}
     <h2 className="overview-section-title">Что происходит в бизнесе</h2>
     {workshop && <section className="overview-metrics" aria-label="Сводка рабочего контура">
       <MetricCard title="Клиенты" value={workshop.customers} caption="Карточки клиентов автосервиса" href={link("workshop")} icon="chat"/>

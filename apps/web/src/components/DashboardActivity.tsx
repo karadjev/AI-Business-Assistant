@@ -16,15 +16,16 @@ const actionLabels:Record<string,string> = {
   draft_campaign:"Подготовить черновик кампании", process_message:"Обработать сообщение",
 };
 
-export function DashboardActivity({conversations,agents,tasks,org}:{
+export function DashboardActivity({conversations,agents,tasks,org,showChannels,showTeam}:{
+  showChannels:boolean; showTeam:boolean;
   conversations:Conversation[] | null; agents:DashboardAgent[] | null; tasks:DashboardTask[] | null; org:string;
 }) {
   const conversationsHref = `/dashboard/conversations?org=${org}`;
   const agentHref = `/dashboard/command?org=${org}`;
   const counts = channels.map(id => conversations?.filter(row => row.channel === id).length ?? 0);
   const total = counts.reduce((sum,n) => sum + n,0);
-  const colors = ["#0097fe","#67bcf6","#318ce2","#a4d8ff"];
-  const segments = counts.map((count,i) => {
+  const colors = ["#2563ea","#09957c","#9851d3","#8494af"];
+  const segments = !total ? [] : counts.map((count,i) => {
     const start = counts.slice(0,i).reduce((sum,n)=>sum+n,0);
     return `${colors[i]} ${start/total*100}% ${(start+count)/total*100}%`;
   });
@@ -37,8 +38,8 @@ export function DashboardActivity({conversations,agents,tasks,org}:{
   });
   const weeklyTotal = days.reduce((sum,day)=>sum+day.count,0);
   return <section className="approved-overview-grid" aria-label="Обзор активности">
-    <article className="panel activity-panel overview-trend" id="activity">
-      <div className="section-heading"><h2><Icon name="analytics"/>Динамика обращений</h2><span className="stage-tag">7 дней</span></div>
+    {showChannels && <><article className="panel activity-panel overview-trend" id="activity">
+      <div className="section-heading"><h2><Icon name="analytics"/>Активность диалогов</h2><span className="stage-tag">7 дней</span></div>
       {weeklyTotal ? <><strong className="activity-total">{weeklyTotal}</strong><DashboardPlot points={days}/>
         <p className="field-hint">По дате обновления загруженных диалогов · UTC</p></>
         : <p className="approved-empty">{conversations ? "В загруженной выборке нет обновлений за 7 дней." : "Данные об активности недоступны."}</p>}
@@ -50,8 +51,9 @@ export function DashboardActivity({conversations,agents,tasks,org}:{
         <ul>{channels.slice(0, counts[3] ? 4 : 3).map((id,i)=><li key={id}><span style={{color:colors[i]}}>{id === "internal_chat" ? <Icon name="chat"/> : <Icon name={id}/>}</span><span>{channelLabels[id]}</span><span>{conversations ? counts[i] : "—"}</span></li>)}</ul>
       </div>
     </article>
-    <article className="panel activity-panel overview-agents">
-      <div className="section-heading"><h2><Icon name="ai"/>AI-агенты</h2><Link prefetch={false} href={agentHref}>Все агенты <Icon name="arrow"/></Link></div>
+    </>}
+    {showTeam && <><article className="panel activity-panel overview-agents">
+      <div className="section-heading"><h2><Icon name="robot"/>AI-агенты</h2><Link prefetch={false} href={agentHref}>Все агенты <Icon name="arrow"/></Link></div>
       {agents?.length ? <ul className="approved-rows">{agents.map(a=><li key={a.id}><AgentIcon id={a.id}/><strong>{names.get(a.id) ?? a.name}</strong><StatusBadge tone={a.enabled?"positive":"neutral"}>{a.enabled?"Включён":"Отключён"}</StatusBadge></li>)}</ul> : <p className="approved-empty">Состояние AI-команды недоступно.</p>}
     </article>
     <article className="panel activity-panel overview-tasks">
@@ -61,6 +63,7 @@ export function DashboardActivity({conversations,agents,tasks,org}:{
         <StatusBadge tone={task.status === "completed" ? "positive" : task.status === "failed" ? "danger" : "neutral"}>{taskLabels[task.status] ?? "Статус уточняется"}</StatusBadge>
       </li>)}</ul> : <p className="approved-empty">{tasks ? "Задач пока нет." : "Задачи недоступны для просмотра."}</p>}
     </article>
+    </>}
     {conversations?.length ? <Link prefetch={false} className="overview-conversation-link" href={conversationsHref}>Открыть диалоги <Icon name="arrow"/></Link> : null}
   </section>;
 }

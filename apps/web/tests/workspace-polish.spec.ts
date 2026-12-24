@@ -22,6 +22,9 @@ test("мобильный кабинет объясняет пустые сост
   await expect(page.getByLabel(/Данные подключения/)).toBeVisible();
   await expect(page.getByRole("main")).not.toContainText(/ciphertext|exactly-once|mock transport/i);
 
+  await page.goto(`/dashboard/settings?org=${org}`);
+  await page.getByRole("button",{name:/Принять · Поручение/}).click();
+  await expect(page.getByText("Действие зарегистрировано.")).toBeVisible();
   await page.goto(`/dashboard/integrations/whatsapp?org=${org}`);
   await expect(page.getByRole("heading",{name:"Настройка WhatsApp"})).toBeVisible();
   await page.getByLabel("Идентификатор номера телефона").fill(String(parseInt(org.replaceAll("-","").slice(-10),16)));

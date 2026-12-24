@@ -8,7 +8,7 @@ test("публичная главная показывает синтетиче�
   const paths:string[] = [];
   page.on("request",request=>paths.push(new URL(request.url()).pathname));
   await page.goto("/");
-  await expect(page.getByRole("heading",{level:1})).toHaveText("ИИ-ассистенты для роста вашего бизнеса");
+  await expect(page.getByRole("heading",{level:1})).toHaveText("Весь бизнес в одном окне");
   await expect(page.getByText("Демо · синтетические данные",{exact:true})).toBeVisible();
   await expect(page.getByRole("main").getByRole("link",{name:"Посмотреть демо",exact:true})).toHaveAttribute("href","/dashboard/demo");
   await expect(page.locator("#capabilities").getByRole("link")).toHaveCount(4);
