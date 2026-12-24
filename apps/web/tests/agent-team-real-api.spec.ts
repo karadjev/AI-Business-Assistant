@@ -117,8 +117,8 @@ test.describe("Agent Team with the real Go API and PostgreSQL", () => {
     const response = await teamResponse;
     expect(response.status(), await response.text()).toBe(200);
     const team = page.getByRole("region", {name: "AI-команда"});
-    await expect(team.getByText("trade", {exact: true})).toBeVisible();
-    await expect(team.getByText("electronics", {exact: true})).toBeVisible();
+    await expect(team.getByText("Торговля", {exact: true})).toBeVisible();
+    await expect(team.locator("dd").filter({hasText: /^Электроника$/})).toBeVisible();
     const cards = team.getByTestId(/^agent-card-/);
     await expect(cards).toHaveCount(7);
     const marketing = team.getByTestId("agent-card-marketing");

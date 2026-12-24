@@ -12,7 +12,7 @@ export function PrivacySettings({state,org}:{state:{version:string|null;events:R
  const r=await fetch("/api/v1/auth/privacy",{method:"POST",headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},body:JSON.stringify(body)});
  if(!r.ok)throw Error((await r.json()).error.message);setMessage("Действие зарегистрировано.");router.refresh();
  }catch(e){setMessage(e instanceof Error?e.message:"Не удалось сохранить")}finally{setBusy(false)}}
- return <section className="panel"><h2>Документы и конфиденциальность</h2><ul>{Object.entries(templates).map(([k,[name]])=><li key={k}><a href={"/legal/"+k}>{name}</a></li>)}</ul>
+ return <section className="panel privacy-settings"><h2>Документы и конфиденциальность</h2><ul>{Object.entries(templates).map(([k,[name]])=><li key={k}><a href={"/legal/"+k}>{name}</a></li>)}</ul>
  {(["terms","consent","marketing","dpa"] as const).map(kind=>{
  const scope=kind==="dpa"?org:"";if(scope===undefined)return null;
  const last=state.events.find(e=>e.kind===kind&&e.scope===scope);

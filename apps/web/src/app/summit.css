@@ -222,3 +222,26 @@ main.legal-document {
 }
 main.legal-document h1 {font-size:clamp(26px,4vw,38px);line-height:1.2;}
 main.legal-document article {margin-top:24px;}
+
+/* Keep keyboard and touch targets distinct in the workspace. */
+.privacy-settings a,.privacy-settings summary {display:inline-flex;align-items:center;min-height:32px;}
+.workspace .ai-workspace form > button.secondary[type="submit"] {color:var(--text);}
+@media (max-width: 800px) {
+  .workspace .catalog-workspace .business-catalog-toolbar .button,
+  .openui-pricing .business-mobile-summary .button,
+  .aba-brief .priority-panel .section-heading a {position:relative;}
+  .workspace .catalog-workspace .business-catalog-toolbar .button::after,
+  .openui-pricing .business-mobile-summary .button::after,
+  .aba-brief .priority-panel .section-heading a::after {
+    content:"";position:absolute;inset-block:50% auto;inset-inline:0;height:44px;transform:translateY(-50%);
+  }
+  .aba-brief .priority-panel .section-heading:has(.approval-link) {display:grid;grid-template-columns:1fr auto;}
+  .aba-brief .priority-panel .section-heading .approval-link {min-height:0;font-size:13px;white-space:nowrap;}
+  .aba-brief .priority-panel .section-heading .approval-link + a {grid-column:1/-1;justify-self:start;}
+}
+@media (max-width: 800px) {
+  .header .public-header-actions .theme-switch,.header .public-nav-mobile summary {min-height:44px;}
+}
+@media (max-width: 365px) {
+  .header .public-header-actions .theme-switch,.header .public-nav-mobile summary {width:44px;}
+}

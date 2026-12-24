@@ -1,4 +1,6 @@
 import {SmartOnboarding, type OnboardingDraft} from "@/components/SmartOnboarding";
+import {isMarketplace} from "@/lib/subscriptions";
+import {publicPlans} from "@/lib/public-plans";
 import {PendingSubscriptionLink} from "@/components/SubscriptionPicker";
 import Link from "next/link";
 import {organizations, request} from "@/lib/session";
@@ -19,7 +21,8 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
   const list = await organizations(), selected = (await searchParams).org;
   const active = list.find(o => o.id === selected) ?? (selected ? undefined : list[0]);
   const draft = !selected || active ? await request("auth/onboarding").then(async r => r.ok ? await r.json() as OnboardingDraft : null).catch(() => null) : null;
-  if (!active) return <main id="main" tabIndex={-1}><PageIntro title={selected ? "Магазин недоступен" : "Начнём с вашей организации"}/><PendingSubscriptionLink/>{draft && !selected && <SmartOnboarding initial={draft}/>}<EmptyState title={selected ? "Выберите доступный магазин" : "Создайте первую организацию"} href={selected ? "/dashboard/organizations" : "/dashboard/organizations/new"} action={selected ? "Выбрать магазин" : "Создать организацию"}>{selected ? "Откройте магазин, к которому у вас есть доступ." : "Создать организацию можно в любое время."}</EmptyState></main>;
+  const guestPlans = !active && !selected ? await publicPlans() : null;
+  if (!active) return <main id="main" tabIndex={-1}><PageIntro title={selected ? "Магазин недоступен" : "Начнём с вашей организации"}/>{!selected && <PendingSubscriptionLink marketplace={guestPlans ?? undefined}/>}{draft && !selected && <SmartOnboarding initial={draft}/>}<EmptyState title={selected ? "Выберите доступный магазин" : "Создайте первую организацию"} href={selected ? "/dashboard/organizations" : "/dashboard/organizations/new"} action={selected ? "Выбрать магазин" : "Создать организацию"}>{selected ? "Откройте магазин, к которому у вас есть доступ." : "Создать организацию можно в любое время."}</EmptyState></main>;
   const suffix = `?org=${active.id}`;
   const link = (path:string) => `/dashboard/${path}${suffix}`;
   const pendingLink = `${link("orders")}&status=pending_confirmation`;
@@ -28,7 +31,7 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
   }
   const manages = active.is_test && active.can_manage_orders;
   const owner = active.role === "owner";
-  const [state, health, pending, setup, workshop, conversations, team, agentTasks, billing] = await Promise.all([
+  const [state, health, pending, setup, workshop, conversations, team, agentTasks, marketplace, billing] = await Promise.all([
     manages ? load<AIState>("ai-settings") : null,
     owner ? load<Health>("catalog-control?page=1") : null,
     manages ? load<{items:Order[]}>("orders?status=pending_confirmation&page=1") : null,
@@ -37,6 +40,7 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
     manages ? load<{items:Conversation[]}>("conversations") : null,
     owner && active.is_test ? load<{agents:DashboardAgent[]}>("agent-team") : null,
     owner && active.is_test ? load<{items:DashboardTask[]}>("agent-tasks") : null,
+    owner ? load<unknown>("agent-marketplace") : null,
     owner ? load<{access_model:string;active_products:string[]}>("agent-billing") : null,
   ]);
   // Never substitute all orders or historical handoff events for current work.
@@ -47,9 +51,11 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
     {n:health.metrics.review,title:"Сверьте актуальность остатков",href:"catalog",detail:"Проверить каталог"},
     {n:health.metrics.incomplete,title:"Дополните карточки товаров",href:"catalog",detail:"Открыть каталог"},
   ].filter(task => task.n > 0) : [];
-  const unavailable = (manages && (!state || !pending)) || (owner && !health);
+  const approvals = agentTasks?.items.filter(task => task.status === "waiting_approval").length ?? 0;
+  const unavailable = (manages && (!state || !pending)) || (owner && !health) ||
+    (owner && active.is_test && !agentTasks);
   const workshopPending = workshop ? workshop.approvals + workshop.marketing_pending : 0;
-  const hasTasks = Boolean(waiting?.length || tasks.length || workshopPending);
+  const hasTasks = Boolean(waiting?.length || tasks.length || workshopPending || approvals);
   return <main id="main" tabIndex={-1} className="overview overview-polished">
     <div className="desktop-overview-intro"><PageIntro title="Главная"/></div>
     <div className="mobile-overview-intro"><PageIntro title="Добро пожаловать!"/></div>
@@ -74,7 +80,9 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
     </section>
     <div className={manages ? "aba-brief" : "aba-overview"}>
     <section className={`task-panel priority-panel ${!hasTasks && !unavailable && manages ? "priority-empty" : ""}`} aria-labelledby="attention-title">
-      <div className="section-heading"><h2 id="attention-title">Требуют внимания</h2>{manages && <Link prefetch={false} href={pendingLink}>Заказы к подтверждению</Link>}</div>
+      <div className="section-heading"><h2 id="attention-title">Требуют внимания</h2>
+        {approvals > 0 && <Link className="approval-link" prefetch={false} href={link("command")+"#agent-approvals"}>Согласования · {approvals}</Link>}
+        {manages && <Link prefetch={false} href={pendingLink}>Заказы к подтверждению</Link>}</div>
       {waiting && waiting.length > 0 && <div className="pending-orders">{waiting.slice(0,3).map(order => <Link prefetch={false} className="pending-order" key={order.id} href={link(`orders/${order.id}`)}><span className="order-mini-icon"><Icon name="orders"/></span><span><strong>Заказ №{order.id.slice(0,8)}</strong><small>Ждёт вашего подтверждения</small></span><b>{order.total_amount===null ? "Сумма не согласована" : money(order.total_amount)}</b><span className="pending-order-action">Открыть заказ</span></Link>)}<p className="field-hint">В загруженном списке: {waiting.length}. {waiting.length > 3 ? "Показаны первые 3. " : ""}Товар резервируется только после подтверждения сотрудником.</p></div>}
       {workshopPending > 0 && <p><Link className="button secondary" href={link("workshop")+"#workshop-alerts"}>Проверить согласования · {workshopPending}</Link></p>}
       {tasks.length > 0 && <ul className="attention-tasks">{tasks.map(task => <li key={task.title}><span><strong>{task.title}</strong><span className="task-count">{task.n}</span></span><Link prefetch={false} href={link(task.href)}>{task.detail}</Link></li>)}</ul>}
@@ -87,7 +95,7 @@ export default async function Dashboard({searchParams}:{searchParams:Promise<{or
     {(manages || (owner && active.is_test)) && <DashboardActivity showChannels={manages} showTeam={owner && active.is_test} conversations={conversations?.items??null} agents={team?.agents??null} tasks={agentTasks?.items??null} org={active.id}/>}
     </div>
 
-    <PendingSubscriptionLink org={active.id}/>
+    {owner && <PendingSubscriptionLink org={active.id} marketplace={isMarketplace(marketplace) ? marketplace : undefined}/>}
     {billing && (billing.access_model === "full_business" || billing.active_products?.length > 0) &&
       <p className="overview-profile"><Link href={`${link("team")}#agent-subscription`}>{billing.access_model === "full_business"
         ? "Активная подписка · Полный бизнес" : `Активные агенты по подписке · ${billing.active_products.length}`}</Link></p>}

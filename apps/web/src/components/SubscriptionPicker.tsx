@@ -20,12 +20,17 @@ const snapshot = () => true;
 const serverSnapshot = () => false;
 const emptySelection:Selection = {full:false,codes:[]};
 
-export function PendingSubscriptionLink({org}: {org?:string} = {}) {
+export function PendingSubscriptionLink({org,marketplace}: {org?:string;marketplace?:Marketplace} = {}) {
   const ready = useSyncExternalStore(subscribe,snapshot,serverSnapshot);
   const draft = ready ? readSelection() : null;
   if (!draft || (!draft.full && !draft.codes.length)) return null;
+  const validCount = marketplace?.products.filter(p=>draft.codes.includes(p.code)).length;
+  const unavailable = marketplace && (draft.full ? !marketplace.full_business : validCount !== draft.codes.length);
+  const title = unavailable ? "Состав тарифов изменился. Проверьте сохранённый выбор." :
+    !marketplace ? "Выбор подписки сохранён" :
+    draft.full ? "Выбран тариф «Полный бизнес»" : `Выбрано агентов · ${validCount}`;
   return <section className="public-next pending-subscription" aria-label="Сохранённый выбор подписки">
-    <p>{draft.full ? "Выбран тариф «Полный бизнес»" : `Выбрано агентов · ${draft.codes.length}`}</p>
+    <p>{title}</p>
     <Link prefetch={false} className="button secondary" href={org ? `/dashboard/team?org=${org}#agent-subscription` : "/pricing"}>Продолжить выбор подписки</Link>
   </section>;
 }

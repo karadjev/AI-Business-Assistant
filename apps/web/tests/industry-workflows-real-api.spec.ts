@@ -65,7 +65,7 @@ test("Auto Service creates an owner-reviewed reservation from the industry form"
   await task.getByRole("link", {name: "Открыть заявку для подтверждения"}).click();
   await expect(page).toHaveURL(/\/dashboard\/orders\//);
   await page.getByLabel("Причина действия").fill("Synthetic stage 3 approval");
-  const confirm = "Подтвердить и зарезервировать";
+  const confirm = "Подтвердить запись";
   await page.getByRole("button", {name: confirm, exact: true}).click();
   await page.getByRole("dialog").getByRole("button", {name: confirm, exact: true}).click();
   await expect(page.getByText("Подтверждён сотрудником")).toBeVisible({timeout: 20_000});
