@@ -1,7 +1,9 @@
 /* ABA-032. Local Cyrillic faces, see public/brand for OFL notices. */
-@font-face{font-family:InterABA;src:url(/brand/inter-400.woff) format("woff");font-weight:400 500;font-display:swap}
+@font-face{font-family:InterABA;src:url(/brand/inter-400.woff2) format("woff2");font-weight:400 500;font-display:swap}
 @font-face{font-family:InterABA;src:url(/brand/inter-700.woff) format("woff");font-weight:550 900;font-display:swap}
 @font-face{font-family:ManropeABA;src:url(/brand/manrope-700.woff) format("woff");font-weight:550 900;font-display:swap}
+@font-face{font-family:InterABA;src:url(/brand/inter-700-core.woff2) format("woff2");font-weight:550 900;font-display:swap;unicode-range:U+0020-00FF,U+0400-052F,U+2000-206F,U+20BD,U+2116,U+2190-2199,U+2212}
+@font-face{font-family:ManropeABA;src:url(/brand/manrope-700-core.woff2) format("woff2");font-weight:550 900;font-display:swap;unicode-range:U+0020-00FF,U+0400-052F,U+2000-206F,U+20BD,U+2116,U+2190-2199,U+2212}
 :root:root {
   --accent:light-dark(#2054d5,#94baff);--business-blue:#2056de;
   --text:light-dark(#12223c,#f0f5ff);--muted:light-dark(#50617a,#b1bed4);
