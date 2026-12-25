@@ -3,9 +3,9 @@
 ABA_RELEASE=UNBUILT
 ABA_API_IMAGE=aba-private-api:UNBUILT
 ABA_WEB_IMAGE=aba-private-web:UNBUILT
-ABA_POSTGRES_IMAGE=postgres:18.7-alpine
-ABA_PROXY_IMAGE=nginx:1.30.7-alpine
-ABA_MAILPIT_IMAGE=axllent/mailpit:v1.34.0
+ABA_POSTGRES_IMAGE=postgres:18.7-alpine3.25
+ABA_PROXY_IMAGE=nginx:1.30.9-alpine
+ABA_MAILPIT_IMAGE=axllent/mailpit:v1.35.1
 ABA_SECRETS_DIR=/srv/aba-private/secrets
 ABA_PUBLIC_ORIGIN=https://staging.invalid:8443
 # Select a non-overlapping private subnet for this project; never reuse another environment's network.
