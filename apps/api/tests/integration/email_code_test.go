@@ -18,6 +18,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"regexp"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -68,7 +69,7 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 		t.Fatal("requires a loopback test mail sink")
 	}
 	client := &http.Client{Timeout: 3 * time.Second}
-	mailCode := func(email string) string {
+	mailMessage := func(email, expected string) string {
 		t.Helper()
 		if sent, err := service.DeliverOne(ctx); err != nil || !sent {
 			t.Fatal("test mail delivery", err)
@@ -100,13 +101,19 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 			}
 			var detail struct{ Text string }
 			read("/api/v1/message/"+message.ID, &detail)
-			if code := regexp.MustCompile(`\b[0-9]{6}\b`).FindString(detail.Text); code != "" {
-				return code
+			if expected != "" && strings.Contains(detail.Text, expected) {
+				return detail.Text
+			}
+			if expected == "" {
+				if code := regexp.MustCompile(`\b[0-9]{6}\b`).FindString(detail.Text); code != "" {
+					return code
+				}
 			}
 		}
 		t.Fatal("synthetic code missing")
 		return ""
 	}
+	mailCode := func(email string) string { return mailMessage(email, "") }
 	checkError := func(err error, code string) {
 		t.Helper()
 		var failure *auth.Error
@@ -319,6 +326,10 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &receipt) != nil || len(receipt.Codes) != 10 {
 			t.Fatal("MFA enable", w.Code)
 		}
+		notice := mailMessage(legacyEmail, "включена двухфакторная защита")
+		if strings.Contains(notice, key) || strings.Contains(notice, code) || strings.Contains(notice, receipt.Codes[0]) {
+			t.Fatal("security notice contains credentials")
+		}
 		_, err = service.Authenticate(ctx, old)
 		checkError(err, "UNAUTHENTICATED")
 		_, _, _, err = service.Login(ctx, legacyEmail, legacyPassword, "")
@@ -392,6 +403,24 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 		t.Fatal("confirmation", w.Code)
 	}
 
+	t.Run("login-limit-notice", func(t *testing.T) {
+		for _, address := range []string{legacyEmail, "unknown-notice@example.test"} {
+			for attempt := 1; attempt <= 7; attempt++ {
+				w := request("POST", "auth/login", map[string]string{"email": address, "password": "Synthetic-Wrong-Password-123!"}, "", "", cfg.Origin)
+				want := 401
+				if attempt > 5 {
+					want = 429
+				}
+				if w.Code != want {
+					t.Fatalf("login attempt %d: got %d want %d", attempt, w.Code, want)
+				}
+			}
+		}
+		mailMessage(legacyEmail, "Слишком много попыток входа")
+		if sent, err := service.DeliverOne(ctx); err != nil || sent {
+			t.Fatal("duplicate or unknown-recipient security notice")
+		}
+	})
 	t.Run("legacy-unverified-password", func(t *testing.T) {
 		email := "unverified-code@example.test"
 		if _, err := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name)
@@ -491,6 +520,9 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 				checkError(verify(challenge, code), "INVALID_EMAIL_CODE")
 			}
 		})
+	}
+	if err = migrate.Run(ctx, dsn, "down"); err != nil {
+		t.Fatal("rollback of the session trigger must preserve account data", err)
 	}
 	if err = migrate.Run(ctx, dsn, "down"); err == nil {
 		t.Fatal("rollback would discard recorded acceptance")

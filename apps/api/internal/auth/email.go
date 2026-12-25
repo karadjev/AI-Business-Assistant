@@ -23,6 +23,45 @@ type emailPayload struct {
 	Challenge string
 }
 
+// Only fixed messages are queued. No credentials, recovery codes or links
+// are included. Delivery uses the existing encrypted outbox.
+func (s *Service) queueSecurityNotice(ctx context.Context, tx pgx.Tx, email, kind string) error {
+	if s.Config.EmailActionsDisabled {
+		return nil
+	}
+	plain, err := json.Marshal(emailPayload{To: email, Kind: kind})
+	if err != nil {
+		return err
+	}
+	payload, err := encrypt(s.Config.EmailKey, plain)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO platform.email_outbox(id,payload)
+	 SELECT $1,$2 WHERE EXISTS (SELECT 1 FROM platform.users WHERE email=$3 AND email_verified_at IS NOT NULL)`, UUID(), payload, email)
+	return err
+}
+
+// A rejected attempt never changes the public response according to whether the
+// account exists. Bound delivery independently of the login rate limiter.
+func (s *Service) NotifyLoginLimit(ctx context.Context, address string) {
+	email, err := Email(address)
+	if err != nil || s.Config.EmailActionsDisabled {
+		return
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return
+	}
+	defer tx.Rollback(ctx)
+	if limitRow(ctx, tx, "security-login:"+email, 1, 24*time.Hour) != nil {
+		return
+	}
+	if s.queueSecurityNotice(ctx, tx, email, "login_limit") == nil {
+		_ = tx.Commit(ctx)
+	}
+}
+
 func (s *Service) DeliverOne(ctx context.Context) (bool, error) {
 	var id string
 	var payload []byte

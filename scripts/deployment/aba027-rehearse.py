@@ -191,7 +191,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest_sha256")
     parser.add_argument("images_sha256")
-    parser.add_argument("--target-schema", type=int, choices=(49, 50, 51, 52), default=49)
+    parser.add_argument("--target-schema", type=int, choices=(49, 50, 51, 52, 53), default=49)
     args = parser.parse_args()
     if not all(re.fullmatch("[a-f0-9]{64}", part) for part in (args.manifest_sha256, args.images_sha256)):
         parser.error("expected two independently supplied SHA-256 checksums")

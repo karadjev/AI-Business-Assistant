@@ -118,6 +118,9 @@ func (s *Service) EnrollMFA(ctx context.Context, session Session, code string) (
 	if _, err = tx.Exec(ctx, "UPDATE platform.account_mfa SET enabled=true,last_step=$2,recovery_hashes=$3 WHERE user_id=$1", uid, step, hashes); err != nil {
 		return "", nil, Unavailable()
 	}
+	if err = s.queueSecurityNotice(ctx, tx, session.User.Email, "mfa_enabled"); err != nil {
+		return "", nil, Unavailable()
+	}
 	if err = s.revokeAll(ctx, tx, session); err != nil {
 		return "", nil, err
 	}

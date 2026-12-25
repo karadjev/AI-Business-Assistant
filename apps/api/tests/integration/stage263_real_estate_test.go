@@ -306,10 +306,14 @@ func testStage263RealEstate(t *testing.T, d *db.Database, admin *pgx.Conn, ctx c
 	employee := tenants[1]
 	employee.tenant.OrganizationID = org
 	employeeID := employee.tenant.Session.User.ID
+	exec("UPDATE platform.users SET password_hash=$1 WHERE id=$2", auth.PasswordHash(roleFixturePassword), employeeID)
 	exec(`INSERT INTO platform.organization_members(organization_id,user_id,role,can_manage_orders)
 	 VALUES($1,$2,'member',false)`, org, employeeID)
 	post(employee, "/orders/"+rejected.ID+"/reject", stage26Command(1), 403)
 	exec("UPDATE platform.organization_members SET can_manage_orders=true WHERE organization_id=$1 AND user_id=$2", org, employeeID)
+	post(employee, "/orders/"+rejected.ID+"/reject", stage26Command(1), 401)
+	employee.tenant.Session, employee.token, employee.csrf = loginAfterRoleChange(t, ctx, identity, employee.tenant.Session)
+	tenants[1].tenant.Session, tenants[1].token, tenants[1].csrf = employee.tenant.Session, employee.token, employee.csrf
 	post(employee, "/orders/"+rejected.ID+"/reject", stage26Command(1), 200)
 	var decisionBy string
 	if err := admin.QueryRow(ctx, "SELECT actor_id FROM platform.order_events WHERE organization_id=$1 AND order_id=$2 AND kind='rejected'",

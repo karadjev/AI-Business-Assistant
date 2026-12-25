@@ -55,7 +55,7 @@ func testStage6(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Conte
 	makeOwner := func(name string) fixture {
 		uid := auth.UUID()
 		token, csrf := auth.Token(), auth.Token()
-		_, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,'synthetic',$3,now())`, uid, name+"@stage6.example.test", name)
+		_, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,$4,$3,now())`, uid, name+"@stage6.example.test", name, auth.PasswordHash(roleFixturePassword))
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -423,10 +423,12 @@ func testStage6(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Conte
 	}
 	// Default member denied; explicit staff reads only, configuration remains owner-only.
 	_, _ = admin.Exec(ctx, `UPDATE platform.organization_members SET role='member',can_manage_orders=false WHERE organization_id=$1 AND user_id=$2`, a.tenant.OrganizationID, a.tenant.Session.User.ID)
+	a.tenant.Session, a.token, a.csrf = loginAfterRoleChange(t, ctx, identity, a.tenant.Session)
 	if _, e = tg.Status(ctx, a.tenant); e == nil {
 		t.Fatal("member without staff read")
 	}
 	_, _ = admin.Exec(ctx, `UPDATE platform.organization_members SET can_manage_orders=true WHERE organization_id=$1 AND user_id=$2`, a.tenant.OrganizationID, a.tenant.Session.User.ID)
+	a.tenant.Session, a.token, a.csrf = loginAfterRoleChange(t, ctx, identity, a.tenant.Session)
 	if _, e = tg.Status(ctx, a.tenant); e != nil {
 		t.Fatal("staff read", e)
 	}
@@ -437,6 +439,7 @@ func testStage6(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Conte
 		t.Fatal("member disconnected")
 	}
 	_, _ = admin.Exec(ctx, `UPDATE platform.organization_members SET role='owner',can_manage_orders=false WHERE organization_id=$1 AND user_id=$2`, a.tenant.OrganizationID, a.tenant.Session.User.ID)
+	a.tenant.Session, a.token, a.csrf = loginAfterRoleChange(t, ctx, identity, a.tenant.Session)
 	// Background synthetic retention erases all message/inbox/outbox payloads.
 	_, _ = admin.Exec(ctx, `UPDATE platform.conversations SET expires_at=now()-interval '1 second' WHERE id=$1`, convB)
 	if _, e = d.Pool.Exec(ctx, `SELECT platform.telegram_purge_expired($1)`, tg.WorkerProof()); e != nil {

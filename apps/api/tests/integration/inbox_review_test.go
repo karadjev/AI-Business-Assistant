@@ -119,6 +119,8 @@ func TestInboxReviewIsolated(t *testing.T) {
 		token := endpoint(owner, "POST", "/team", payload{"action": "invite", "email": who.tenant.Session.User.Email, "operator": true}, 200)["token"].(string)
 		return payload{"action": "accept", "token": token}
 	}
+	endpoint(owner, "POST", "/team", payload{"action": "invite", "email": operator.tenant.Session.User.Email, "operator": true}, 503)
+	activateSyntheticLegal(t, ctx, admin)
 	accepted := invite(operator)
 	endpoint(foreign, "POST", "/team", accepted, 409)
 	endpoint(operator, "POST", "/team", accepted, 200)
@@ -197,8 +199,12 @@ func TestInboxReviewIsolated(t *testing.T) {
 	change := payload{"assignee": operator.tenant.Session.User.ID, "expected_version": review["version"]}
 	endpoint(owner, "POST", getPath+"/assignee", change, 204)
 	endpoint(owner, "POST", getPath+"/assignee", change, 409)
+	endpoint(owner, "POST", "/team", payload{"action": "member.role", "target": operator.tenant.Session.User.ID, "operator": true}, 200)
+	endpoint(operator, "GET", getPath, nil, 200)
+	endpoint(owner, "POST", "/team", payload{"action": "member.role", "target": operator.tenant.Session.User.ID, "operator": false}, 200)
+	endpoint(operator, "GET", getPath, nil, 401)
 	endpoint(owner, "POST", "/team", payload{"action": "member.revoked", "target": operator.tenant.Session.User.ID}, 200)
-	endpoint(operator, "GET", getPath, nil, 404)
+	endpoint(operator, "GET", getPath, nil, 401)
 	if reviewed := endpoint(owner, "GET", getPath, nil, 200); reviewed["assignee_id"] != nil {
 		t.Fatal("revoked operator remained assigned")
 	}

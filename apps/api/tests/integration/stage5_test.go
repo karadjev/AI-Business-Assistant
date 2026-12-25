@@ -35,6 +35,22 @@ func (testProvider) Mode() string { return "mock" }
 func (p testProvider) Generate(ctx context.Context, r agent.Request) (agent.Response, error) {
 	return p.call(ctx, r)
 }
+
+const roleFixturePassword = "Synthetic-Role-Change-Password-123!"
+
+func loginAfterRoleChange(t *testing.T, ctx context.Context, identity *auth.Service, old auth.Session) (auth.Session, string, string) {
+	t.Helper()
+	_, token, csrf, err := identity.Login(ctx, old.User.Email, roleFixturePassword, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := identity.Authenticate(ctx, token)
+	if err != nil || session.User.ID != old.User.ID {
+		t.Fatal("role change login failed", err)
+	}
+	return session, token, csrf
+}
+
 func testStage5(t *testing.T, database *db.Database, admin *pgx.Conn, ctx context.Context) {
 	cfg, _ := config.LoadAgent(func(string) string { return "" })
 	identity := auth.New(database.Pool, config.Auth{Origin: "http://127.0.0.1:3000", SessionTTL: time.Hour, IdleTTL: time.Hour})
@@ -50,7 +66,7 @@ func testStage5(t *testing.T, database *db.Database, admin *pgx.Conn, ctx contex
 	makeFixture := func(name string, test bool) fixture {
 		uid := auth.UUID()
 		token, csrf := auth.Token(), auth.Token()
-		_, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,'synthetic-not-a-login-hash',$3,now())`, uid, name+"@stage5.example.test", name)
+		_, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,$4,$3,now())`, uid, name+"@stage5.example.test", name, auth.PasswordHash(roleFixturePassword))
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -311,6 +327,10 @@ func testStage5(t *testing.T, database *db.Database, admin *pgx.Conn, ctx contex
 	member.t.OrganizationID = a.t.OrganizationID
 	req(member, "GET", "/orders", nil, 403)
 	req(a, "PATCH", "/members/"+b.t.Session.User.ID+"/order-access", map[string]any{"allowed": true}, 200)
+	req(member, "GET", "/orders", nil, 401)
+	b.t.Session, b.token, b.csrf = loginAfterRoleChange(t, ctx, identity, b.t.Session)
+	member = b
+	member.t.OrganizationID = a.t.OrganizationID
 	req(member, "GET", "/orders", nil, 200)
 	req(member, "PATCH", "/variants/"+va, map[string]any{"sku": "A5", "price_amount": 1, "expected_version": 3}, 403)
 	req(member, "PATCH", "", map[string]any{"name": "Hack", "timezone": "Europe/Moscow", "expected_version": 1}, 403)

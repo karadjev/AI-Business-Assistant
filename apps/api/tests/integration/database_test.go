@@ -92,6 +92,7 @@ func TestDatabaseAndMigrations(t *testing.T) {
 		version int
 		name    string
 	}{
+		{52, "member session revocation"},
 		{51, "account MFA"},
 		{50, "legal readiness"},
 		{49, "email code and onboarding"},

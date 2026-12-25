@@ -124,6 +124,9 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 		}
 		if e = s.Limit(r.Context(), scope+":ip:"+ip, 40, time.Minute); e == nil {
 			e = s.Limit(r.Context(), scope+":account:"+strings.ToLower(strings.TrimSpace(key)), n, time.Minute)
+			if scope == "login" && e != nil && e.Error() == "RATE_LIMITED" {
+				s.NotifyLoginLimit(r.Context(), key)
+			}
 		}
 		if e != nil {
 			fail(w, r, e)

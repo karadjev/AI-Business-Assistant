@@ -12,7 +12,7 @@ import (
 )
 
 type identityEmail struct {
-	Title, Description, Action, Link, Code string
+	Title, Description, Action, Link, Code, Footer string
 }
 
 var identityEmailTemplate = template.Must(template.New("identity").Parse(`<!doctype html>
@@ -24,8 +24,8 @@ var identityEmailTemplate = template.Must(template.New("identity").Parse(`<!doct
 <tr><td style="padding:28px">
 <h1 style="margin:0 0 16px;font-size:28px;line-height:1.2">{{.Title}}</h1>
 <p style="margin:0 0 20px;color:#535363">{{.Description}}</p>
-{{if .Code}}<p style="margin:0 0 20px;font-size:28px;font-weight:bold;letter-spacing:4px">{{.Code}}</p>{{else}}<p style="margin:0 0 20px"><a href="{{.Link}}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#55458f;color:#fff;text-decoration:none;font-weight:bold">{{.Action}}</a></p>{{end}}
-<p style="margin:0;color:#535363">Если вы не запрашивали это письмо, его можно проигнорировать.</p>
+{{if .Code}}<p style="margin:0 0 20px;font-size:28px;font-weight:bold;letter-spacing:4px">{{.Code}}</p>{{else if .Link}}<p style="margin:0 0 20px"><a href="{{.Link}}" style="display:inline-block;padding:12px 18px;border-radius:8px;background:#55458f;color:#fff;text-decoration:none;font-weight:bold">{{.Action}}</a></p>{{end}}
+<p style="margin:0;color:#535363">{{.Footer}}</p>
 </td></tr></table></td></tr></table>
 </body></html>`))
 
@@ -44,6 +44,17 @@ func renderIdentityEmail(from mail.Address, recipient string, msg emailPayload) 
 		}
 		copy = identityEmail{Title: "Код входа в AI Business Assistant", Description: "Введите код на странице входа. Код действует 10 минут. Никому его не сообщайте.", Code: msg.Code}
 	}
+	copy.Footer = "Если вы не запрашивали это письмо, его можно проигнорировать."
+	if msg.Kind == "mfa_enabled" || msg.Kind == "login_limit" {
+		copy = identityEmail{
+			Title:       "Уведомление о безопасности",
+			Description: "Слишком много попыток входа. Вход временно ограничен.",
+			Footer:      "Если это были не вы, обратитесь к администратору и проверьте безопасность почтового ящика.",
+		}
+		if msg.Kind == "mfa_enabled" {
+			copy.Description = "В вашем аккаунте включена двухфакторная защита. Предыдущие сеансы завершены."
+		}
+	}
 	details := copy.Link
 	if copy.Code != "" {
 		details = copy.Code
@@ -61,7 +72,7 @@ func renderIdentityEmail(from mail.Address, recipient string, msg emailPayload) 
 		}
 		encoded := quotedprintable.NewWriter(part)
 		if format == "text/plain" {
-			_, err = fmt.Fprintf(encoded, "%s\r\n\r\n%s\r\n\r\n%s\r\n\r\nЕсли вы не запрашивали это письмо, его можно проигнорировать.\r\n", copy.Title, copy.Description, details)
+			_, err = fmt.Fprintf(encoded, "%s\r\n\r\n%s\r\n\r\n%s\r\n\r\n%s\r\n", copy.Title, copy.Description, details, copy.Footer)
 		} else {
 			err = identityEmailTemplate.Execute(encoded, copy)
 		}
