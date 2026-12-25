@@ -25,11 +25,11 @@ h1,h2,h3,.brand,.aba-sample-head strong {font-family:ManropeABA,InterABA,sans-se
 .aba-home :is(h1,h2,h3,p,figure,ul) {margin:0;}
 .aba-home :is(h1,h2,h3) {color:var(--text);letter-spacing:-.042em;line-height:1.15;}
 .aba-home :is(h1,h2,h3) {font-weight:700;}
-.aba-hero {background:light-dark(#f5f9ff,#0e192b);position:relative;isolation:isolate;}
+.aba-hero {--ridge-image:url(/brand/ridges.webp);background:light-dark(#f5f9ff,#0e192b);position:relative;isolation:isolate;}
 .aba-hero::before {content:"";position:absolute;inset:0;z-index:-1;background:
   linear-gradient(90deg,light-dark(#f8fbfffa,#101b2bf7),light-dark(#f7faffdb,#101b2bdb) 29%,light-dark(#f7faff33,#101b2b55) 69%,transparent),
   linear-gradient(light-dark(#ffffff1f,#08182ca6),light-dark(#ffffff00,#08182c91)),
-  url(/brand/ridges.webp) center 63% / cover no-repeat;}
+  var(--ridge-image) center 63% / cover no-repeat;}
 .aba-hero-inner {display:grid;grid-template-columns:1.04fr 1fr;gap:clamp(32px,5vw,86px);align-items:center;padding-block:clamp(52px,5.4vw,86px);}
 .aba-intro h1 {font-size:clamp(44px,5.26vw,78px);line-height:1.045;letter-spacing:-.049em;text-wrap:initial;}
 .aba-intro h1 span {color:var(--accent);}
@@ -139,7 +139,7 @@ h1,h2,h3,.brand,.aba-sample-head strong {font-family:ManropeABA,InterABA,sans-se
 }
 @media(max-width:960px) {
   .aba-hero-inner {grid-template-columns:1fr;gap:35px;max-width:640px;padding-block:48px;}
-  .aba-hero::before {background:linear-gradient(180deg,light-dark(#f8fbff,#101b2b) 8%,light-dark(#f8fbffca,#101b2bcd) 45%,transparent),url(/brand/ridges.webp) 70% bottom/auto 75% no-repeat;}
+  .aba-hero::before {background:linear-gradient(180deg,light-dark(#f8fbff,#101b2b) 8%,light-dark(#f8fbffca,#101b2bcd) 45%,transparent),var(--ridge-image) 70% bottom/auto 75% no-repeat;}
   .aba-intro h1 {font-size:clamp(46px,8.7vw,68px);}
   .aba-intro h1+p {font-size:17px;max-width:52ch;margin:19px 0 22px;}
   .aba-sample-kpis strong {font-size:23px;}
@@ -168,6 +168,8 @@ h1,h2,h3,.brand,.aba-sample-head strong {font-family:ManropeABA,InterABA,sans-se
   .workspace .overview-agents .approved-rows li:first-child {padding:9px 0;border:none;border-bottom:1px solid var(--border);}
 }
 @media(max-width:560px) {
+  /* Same 70% anchor and height as the full ridge, cropped to the visible area. */
+  .aba-hero {--ridge-image:url(/brand/ridges-mobile.webp);}
   .aba-intro h1 {font-size:clamp(39px,11.3vw,59px);}
   .aba-intro h1+p {font-size:15px;line-height:1.56;margin:17px 0 21px;}
   .aba-home .aba-actions {gap:8px;display:grid;grid-template-columns:1fr 1fr;}

@@ -15,7 +15,8 @@ const highlights: {icon:IconName; title:string; copy:string; href:string}[] = [
 
 export default function Home() {
   return <main id="main" tabIndex={-1} className="aba-home">
-    <link rel="preload" as="image" href="/brand/ridges.webp" fetchPriority="high"/>
+    <link rel="preload" as="image" href="/brand/ridges-mobile.webp" media="(width <= 560px)" fetchPriority="high"/>
+    <link rel="preload" as="image" href="/brand/ridges.webp" media="(width > 560px)" fetchPriority="high"/>
     <section className="aba-hero" aria-labelledby="hero-title">
       <div className="aba-wrap aba-hero-inner">
         <div className="aba-intro">
