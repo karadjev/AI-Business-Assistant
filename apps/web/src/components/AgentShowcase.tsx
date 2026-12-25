@@ -21,7 +21,7 @@ const examples: Record<AgentId,{request:string;result:string;boundary:string}> =
 const order:AgentId[] = ["customer","sales","product_inventory","business_manager","finance","marketing","analytics"];
 const agents = order.map(id=>intelligenceTeam.find(agent=>agent.id===id)!);
 
-export function AgentShowcase() {
+export function AgentShowcase({heading: Heading = "h3"}: {heading?: "h2" | "h3"} = {}) {
   const uid=useId();
   const [selected,setSelected]=useState(0);
   const buttons=useRef<Array<HTMLButtonElement|null>>([]);
@@ -55,7 +55,7 @@ export function AgentShowcase() {
       <div className="openui-agent-detail-content" key={active.id}>
         <div className="openui-agent-detail-top">
           <span className="openui-agent-symbol"><AgentIcon id={active.id}/></span>
-          <div><h3>{active.name}</h3></div>
+          <div><Heading>{active.name}</Heading></div>
         </div>
         <p className="openui-agent-role">{active.role}</p>
         <div className="openui-example">

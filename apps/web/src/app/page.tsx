@@ -24,9 +24,9 @@ export default function Home() {
           <p>AI-агенты отвечают клиентам, проверяют наличие товаров и готовят заказы. Вы видите каждую заявку и решаете, что подтвердить.</p>
           <div className="aba-actions">
             <Link prefetch={false} className="button primary" href="/register">Создать кабинет <Icon name="arrow"/></Link>
-            <Link prefetch={false} className="button secondary" href="/dashboard/demo"><Icon name="play"/>Посмотреть демо</Link>
+            <Link prefetch={false} className="button secondary" href="/demo"><Icon name="play"/>Посмотреть демо</Link>
           </div>
-          <p className="aba-demo-note">Для демо нужен вход в тестовый магазин. <Link prefetch={false} href="/resources#demo">Как получить доступ</Link></p>
+          <p className="aba-demo-note">Демо можно открыть без входа в аккаунт. <Link prefetch={false} href="/resources#demo">Как получить доступ</Link></p>
         </div>
         <PublicDashboardPreview/>
       </div>

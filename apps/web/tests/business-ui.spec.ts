@@ -6,7 +6,7 @@ test("business home: entrepreneur-oriented entry points, mobile menu and themes"
   await page.emulateMedia({colorScheme:"light",reducedMotion:"reduce"});
   await page.goto("/");
   await expect(page.getByRole("main").getByRole("link",{name:"Создать кабинет",exact:true})).toHaveAttribute("href","/register");
-  await expect(page.getByRole("main").getByRole("link",{name:"Посмотреть демо",exact:true})).toHaveAttribute("href","/dashboard/demo");
+  await expect(page.getByRole("main").getByRole("link",{name:"Посмотреть демо",exact:true})).toHaveAttribute("href","/demo");
   await page.setViewportSize({width:390,height:844});
   await page.locator(".public-nav-mobile summary").click();
   await expect(page.locator(".public-nav-mobile nav").getByRole("link",{name:"Тарифы"})).toBeVisible();

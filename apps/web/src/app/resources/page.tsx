@@ -29,8 +29,8 @@ export default function Resources() {
     </section>
     <section id="demo" className="public-section" aria-labelledby="demo-title">
       <h2 id="demo-title">Как открыть демо</h2>
-      <p>Войдите и выберите доступную тестовую организацию. Демо показывает путь от сообщения до подтверждения заявки сотрудником. Сценарий использует синтетические данные.</p>
-      <PublicAction href="/dashboard/demo">Открыть демо в кабинете</PublicAction>
+      <p>Откройте демо без входа в тестовую организацию. Демо показывает путь от сообщения до подтверждения заявки сотрудником. Сценарий использует синтетические данные.</p>
+      <PublicAction href="/demo">Открыть демо в кабинете</PublicAction>
     </section>
     <section className="public-section" aria-labelledby="faq-title">
       <h2 id="faq-title">Частые вопросы</h2>

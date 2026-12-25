@@ -10,7 +10,7 @@ test("публичная главная показывает синтетиче�
   await page.goto("/");
   await expect(page.getByRole("heading",{level:1})).toHaveText("Весь бизнес в одном окне");
   await expect(page.getByText("Демо · синтетические данные",{exact:true})).toBeVisible();
-  await expect(page.getByRole("main").getByRole("link",{name:"Посмотреть демо",exact:true})).toHaveAttribute("href","/dashboard/demo");
+  await expect(page.getByRole("main").getByRole("link",{name:"Посмотреть демо",exact:true})).toHaveAttribute("href","/demo");
   await expect(page.locator("#capabilities").getByRole("link")).toHaveCount(4);
   await expect(page.locator("#channels").getByText("Тестовый режим",{exact:true})).toHaveCount(3);
   for (const width of widths) {

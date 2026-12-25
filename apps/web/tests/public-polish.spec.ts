@@ -45,7 +45,8 @@ test("публичная навигация, прямые URL, история и
   await expect(page.getByRole("link",{name:"Зарегистрироваться",exact:true})).toHaveCount(1);
   await expect(page.locator("#channels").getByRole("link")).toHaveAttribute("href","/resources#integrations");
   await page.getByRole("link",{name:"Посмотреть демо",exact:true}).click();
-  await expect(page).toHaveURL(/\/login$/);
+  await expect(page).toHaveURL(/\/demo$/);
+  await expect(page.getByText("Демонстрационный режим",{exact:true})).toBeVisible();
   expect((await request.get("/login")).headers()["x-robots-tag"]).toBe("noindex, nofollow");
   expect(await (await request.get("/sitemap.xml")).text()).toContain("https://ai-business-store.com/pricing");
   expect(await (await request.get("/robots.txt")).text()).toContain("Disallow: /dashboard");

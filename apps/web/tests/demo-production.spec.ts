@@ -15,6 +15,9 @@ for(const channel of ['telegram','whatsapp'] as const){
   const narrate=async(seconds:number)=>{if(process.env.ABA_DEMO_PRESENTATION==='1'){await p.waitForTimeout(seconds*1000);narrated+=seconds*1000}};
   const ownOrders=async()=>((await (await p.request.get(root+'/orders')).json()).items as {id:string;status:string;source:string;conversation_id:string}[]).filter(o=>o.source===channel);
   const stock=async()=>((await (await p.request.get(root+'/inventory?page_size=100')).json()).items as {variant_id:string;quantity_reserved:number;quantity_on_hand:number}[]).find(i=>i.variant_id===f.variant)!;
+  await p.goto(`/dashboard/settings?org=${f.org}`);
+  await p.getByRole("button",{name:/Принять · Поручение/}).click();
+  await expect(p.getByText("Действие зарегистрировано.")).toBeVisible();
   await p.goto(`/dashboard/demo?org=${f.org}&channel=${channel}`);await expect(p.getByRole('heading',{name:'От вопроса до заявки'})).toBeVisible();await narrate(45);
   await go(1);await p.getByRole('button',{name:channel==='telegram'?'Подключить тестовый Telegram':'Подключить тестовый WhatsApp',exact:true}).click();await expect(p.getByText('Тестовый канал подключён',{exact:true})).toBeVisible({timeout:20000});await narrate(45);
   await go(2);await expect(p.getByRole('row').filter({hasText:'DEMO-S25'})).toContainText('69');await expect(p.getByRole('row').filter({hasText:'DEMO-CABLE'})).toContainText('Нет цены');expect(await ownOrders()).toHaveLength(0);expect((await stock()).quantity_reserved).toBe(0);await narrate(60);
@@ -41,7 +44,7 @@ for(const channel of ['telegram','whatsapp'] as const){
   await p.setViewportSize({width:390,height:844});await p.goto(`/dashboard/demo?org=${f.org}&channel=${channel}&step=8`);await expect(p.getByRole('heading',{name:'Результат',exact:true})).toBeVisible();await expect(p.getByRole('main').getByRole('alert')).toHaveCount(0,{timeout:130000});await expect(p.locator('.cc-metric strong').nth(2)).toHaveText('1',{timeout:30000});expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await p.screenshot({path:info.outputPath(channel+'-demo-mobile.png'),fullPage:true});
   for(const step of [0,1,2,3,4,5,6,7,8]){await go(step);await expect(p.locator('#demo-step-title')).toBeFocused();expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true)}
   await go(5);const checkbox=p.getByLabel('Покупатель явно согласен с показанными позициями и ценой');await checkbox.focus();await p.keyboard.press('Space');await expect(checkbox).toBeChecked();
-  await p.goto('/');expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await p.getByRole('link',{name:'Посмотреть демо',exact:true}).click();await expect(p.getByRole('heading',{name:'Выберите демонстрационный магазин'})).toBeVisible();
+  await p.goto('/');expect(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await p.getByRole('link',{name:'Посмотреть демо',exact:true}).click();await expect(p.getByText('Демонстрационный режим',{exact:true})).toBeVisible();
   const elapsed=walkthroughElapsed;await info.attach('walkthrough-timing',{body:JSON.stringify({channel,elapsed_ms:elapsed,narration_ms:narrated,interaction_ms:elapsed-narrated,verification_total_ms:Date.now()-began,excludes_fixture_preparation_and_login:true,human_session:false}),contentType:'application/json'});
   if(process.env.ABA_DEMO_PRESENTATION==='1'){expect(elapsed).toBeGreaterThanOrEqual(300000);expect(elapsed).toBeLessThanOrEqual(600000)}
   await staff.context().close();await p.context().close();
