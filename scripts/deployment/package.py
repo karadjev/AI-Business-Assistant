@@ -13,10 +13,12 @@ import subprocess
 REPO = Path(__file__).resolve().parents[2]
 FILES = REPO / 'infrastructure/deployment'
 NODE = 'mcr.microsoft.com/playwright:v1.64.0-noble@sha256:06a9939e57531807f8d5fd76ce44b53165ffb7d7501d87ab10e285c20b1e971f'
+# Local, immutable image IDs. See ABA030_RELEASE.md for their signed APK
+# inputs, upstream references and rebuild checks. No registry fallback.
 BASES = {
-    'postgres': 'postgres:18.7-alpine3.25@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5',
-    'proxy': 'nginx:1.30.9-alpine@sha256:83cc137be6094da4a311e2882a048eb15d463ff06250f4c05dd611d27468bdce',
-    'mailpit': 'axllent/mailpit:v1.35.1@sha256:1f1a10999bb1ff72519f4d2693b1e08d878dd90f3beeb6abb5ecf1889f960721',
+    'postgres': 'sha256:d7ce20c245ea81046b32db40a4c02db9d0cfd42a14de254f2c327e1be496036c',
+    'proxy': 'sha256:514ce014c41524f2961c1886f46b07386bde4b02a9eeebc81376bb9463e40862',
+    'mailpit': 'sha256:57d691cad7718b55158bf66379f81f66dadad230bdaac4ab14e679915f30e005',
 }
 REQUIRED_GO_VERSION = 'go1.26.12'
 # The pinned official image also used by the source Dockerfile reads build metadata.
@@ -142,7 +144,7 @@ fs.cpSync('/input','/output/web',{recursive:true,filter:f=>{
     shutil.copytree(FILES, config / 'deployment')
     shutil.copytree(REPO / 'scripts/deployment', a.output / 'scripts/deployment', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     (a.output / 'docs').mkdir()
-    for name in ('ABA028_LEGAL_RELEASE.md', 'ABA029_SECURITY_GATE.md', 'STAGE_12A_DEPLOYMENT_READINESS.md', 'VPS_DEPLOYMENT_RUNBOOK.md',
+    for name in ('ABA030_RELEASE.md', 'ABA028_LEGAL_RELEASE.md', 'ABA029_SECURITY_GATE.md', 'STAGE_12A_DEPLOYMENT_READINESS.md', 'VPS_DEPLOYMENT_RUNBOOK.md',
                  'VPS_DEPLOYMENT_READINESS.md', 'VPS_INSTALLATION.md', 'VPS_OPERATIONS.md',
                  'VPS_SECURITY.md', 'VPS_BACKUP_RECOVERY.md', 'VPS_LAUNCH_GATE.md',
                  'STAGE_12B_FINAL_DEPLOYMENT_VERIFICATION.md',
