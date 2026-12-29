@@ -10,12 +10,12 @@ import signal
 import subprocess
 import sys
 import tempfile
-import uuid
 from importlib.machinery import SourceFileLoader
 
 sys.dont_write_bytecode = True
 from deploy import invoke
 from backup import digest
+import rehearsal_scope
 
 HERE = Path(__file__).resolve().parent
 prepare = SourceFileLoader("aba027_prepare", str(HERE / "play2go-prepare-rehearsal.py")).load_module()
@@ -127,6 +127,7 @@ def run(manifest_sha, image_sha, target_schema=49):
     require(source_schema == 46, f"active schema {source_schema}; rehearsal plan requires reviewed schema 46")
     active_snapshot = rehearsal.snapshot(active_base)
     check_schema(active_snapshot, source_schema)
+    existing, tags = rehearsal_scope.reserve(active.PROJECT, record["postgres_active_volume"])
     print(f"Active schema/Goose {source_schema}; active manifest {record['manifest_sha256']}; "
           f"volume {record['postgres_active_volume']}; six healthy services", flush=True)
 
@@ -149,7 +150,9 @@ def run(manifest_sha, image_sha, target_schema=49):
             try:
                 env = Path(temp) / "candidate.env"
                 clone_env(env, target, secret_dir)
-                clone, _ = rehearsal.restore(candidate, env, backup, uuid.uuid4().hex[:12], projects)
+                rehearsal_scope.require_free(rehearsal_scope.inventory(), rehearsal_scope.PREFIX + tags[0])
+                clone, _ = rehearsal.restore(candidate, env, backup, tags[0], projects)
+                rehearsal_scope.verify_scope(existing, clone[-1], rehearsal_scope.inventory())
                 restored = rehearsal.snapshot(clone)
                 check_schema(restored, source_schema)
                 original_data = fingerprints(clone)
@@ -164,22 +167,24 @@ def run(manifest_sha, image_sha, target_schema=49):
                 if target_schema >= 51:
                     from legal_rehearsal import check
                     check(sys.modules[__name__], clone)
-                invoke(clone + ["down", "-v"], timeout=120)
+                rehearsal_scope.cleanup(existing, clone)
                 projects.remove(clone)
                 print(f"Restored production archive, migrated to {target_schema}, verified protected data, RLS, API, worker and pricing", flush=True)
 
                 env = Path(temp) / "rollback.env"
                 clone_env(env, original, secret_dir)
-                rollback, _ = rehearsal.restore(previous, env, backup, uuid.uuid4().hex[:12], projects)
+                rehearsal_scope.require_free(rehearsal_scope.inventory(), rehearsal_scope.PREFIX + tags[1])
+                rollback, _ = rehearsal.restore(previous, env, backup, tags[1], projects)
+                rehearsal_scope.verify_scope(existing, rollback[-1], rehearsal_scope.inventory())
                 require(rehearsal.snapshot(rollback) == restored and fingerprints(rollback) == original_data,
                         "rollback restore differs from the original data")
                 start_clone(rollback, original)
-                invoke(rollback + ["down", "-v"], timeout=120)
+                rehearsal_scope.cleanup(existing, rollback)
                 projects.remove(rollback)
                 print("Rollback rehearsal passed with original images and a separate restored schema 46", flush=True)
             finally:
                 for project in reversed(projects):
-                    invoke(project + ["down", "-v"], timeout=120)
+                    rehearsal_scope.cleanup(existing, project)
     finally:
         current, _, _, current_manifest = active.load()
         require(current == record, "active record changed during rehearsal")
@@ -187,9 +192,12 @@ def run(manifest_sha, image_sha, target_schema=49):
                 == active_config, "active Compose configuration changed during rehearsal")
         active.check_live(current, current_manifest)
         check_schema(rehearsal.snapshot(active_base), source_schema)
+        rehearsal_scope.verify_preserved(existing, rehearsal_scope.inventory())
     receipt = {"source_manifest": record["manifest_sha256"], "candidate_manifest": manifest_sha,
                "source_schema": source_schema, "target_schema": target_schema, "backup_sha256": check,
-               "restore": "pass", "rollback": "pass", "api_worker_pricing": "pass"}
+               "restore": "pass", "rollback": "pass", "api_worker_pricing": "pass",
+               "projects": [rehearsal_scope.PREFIX + tag for tag in tags],
+               "preserved_resources": len(existing)}
     (evidence / "rehearsal.json").write_text(json.dumps(receipt, indent=2) + "\n")
     print(f"PASS rehearsal receipt: {evidence / 'rehearsal.json'}", flush=True)
 
