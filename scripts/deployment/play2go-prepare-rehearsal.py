@@ -35,10 +35,14 @@ def digest(path):
 def subnet():
     ids = invoke(["docker", "network", "ls", "-q"]).split()
     networks = json.loads(invoke(["docker", "network", "inspect", *ids]))
-    occupied = [ipaddress.ip_network(entry["Subnet"]) for n in networks
-                for entry in n.get("IPAM", {}).get("Config", []) if entry.get("Subnet")]
+    occupied = []
+    for network in networks:
+        ipam = network.get("IPAM") or {}
+        for entry in ipam.get("Config") or []:
+            if entry is not None and entry.get("Subnet"):
+                occupied.append(ipaddress.ip_network(entry["Subnet"]))
     occupied += [ipaddress.ip_network(row["dst"], strict=False)
-                 for row in json.loads(invoke(["ip", "-j", "route"])) if row.get("dst", "default") != "default"]
+                 for row in json.loads(invoke(["ip", "-j", "route"])) if row.get("dst") not in (None, "default")]
     for number in range(250, 220, -1):
         block = ipaddress.ip_network(f"172.30.{number}.0/28")
         if not any(other.version == 4 and block.overlaps(other) for other in occupied):
