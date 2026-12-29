@@ -73,7 +73,7 @@ func recordRegistration(ctx context.Context, tx pgx.Tx, id string, e Edition) er
 func (s *Service) LegalDocument(ctx context.Context, kind, version string) (json.RawMessage, error) {
 	var result json.RawMessage
 	err := s.Pool.QueryRow(ctx, `SELECT jsonb_build_object('text',documents->$1::text,'version',version,'effective',effective_at,
- 'operator',operator_name,'proprietor',proprietor,'inn',inn,'ogrnip',ogrnip,'address',address,'contact',contact,'privacy_contact',privacy_contact)
+ 'seller_status',seller_status,'operator',operator_name,'proprietor',proprietor,'inn',inn,'ogrnip',ogrnip,'address',address,'contact',contact,'privacy_contact',privacy_contact)
  FROM platform.legal_editions WHERE documents ? $1 AND effective_at<=now() AND version=COALESCE(NULLIF($2,''),(SELECT version FROM platform.active_legal))
  AND (version=(SELECT version FROM platform.active_legal) OR EXISTS(SELECT FROM platform.legal_events WHERE legal_events.version=legal_editions.version))`, kind, version).Scan(&result)
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -35,12 +35,19 @@ Promise.all([
   fetch('http://127.0.0.1:3000/pricing').then(async r => {
     const html = await r.text();
     return r.ok && html.includes('Онлайн-оплата пока недоступна') &&
-      html.includes('Полный бизнес') && html.includes('Индивидуальная');
+      html.includes('Полный бизнес') && html.includes('Индивидуальная') &&
+      /2\\s990/.test(html) && /18\\s000/.test(html);
+  }),
+  ...['terms','offer','requisites'].map(async kind => {
+    const response = await fetch('http://127.0.0.1:3000/legal/'+kind, {redirect:'error'});
+    const html = await response.text();
+    return response.ok && (kind === 'requisites' ? html.includes('Реквизиты продавца пока не опубликованы') :
+      html.includes('Черновик для юридической проверки'));
   }),
 ]).then(result => console.log(JSON.stringify(result))).catch(() => process.exit(1));
 """
-    marketplace, pricing = json.loads(invoke(base + ["exec", "-T", "web", "/usr/bin/node", "-e", js]))
-    require(pricing and marketplace["currency"] == "RUB"
+    marketplace, pricing, *legal = json.loads(invoke(base + ["exec", "-T", "web", "/usr/bin/node", "-e", js]))
+    require(pricing and all(legal) and marketplace["currency"] == "RUB"
             and marketplace["full_business"] == {"code": "FULL_BUSINESS", "monthly_price_kopecks": 1800000}
             and len(marketplace["products"]) == len(PRODUCTS)
             and {p["code"] for p in marketplace["products"]} == PRODUCTS
@@ -191,7 +198,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest_sha256")
     parser.add_argument("images_sha256")
-    parser.add_argument("--target-schema", type=int, choices=(49, 50, 51, 52, 53), default=49)
+    parser.add_argument("--target-schema", type=int, choices=(49, 50, 51, 52, 53, 54), default=49)
     args = parser.parse_args()
     if not all(re.fullmatch("[a-f0-9]{64}", part) for part in (args.manifest_sha256, args.images_sha256)):
         parser.error("expected two independently supplied SHA-256 checksums")

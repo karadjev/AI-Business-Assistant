@@ -144,7 +144,7 @@ fs.cpSync('/input','/output/web',{recursive:true,filter:f=>{
     shutil.copytree(FILES, config / 'deployment')
     shutil.copytree(REPO / 'scripts/deployment', a.output / 'scripts/deployment', ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     (a.output / 'docs').mkdir()
-    for name in ('ABA030_RELEASE.md', 'ABA028_LEGAL_RELEASE.md', 'ABA029_SECURITY_GATE.md', 'STAGE_12A_DEPLOYMENT_READINESS.md', 'VPS_DEPLOYMENT_RUNBOOK.md',
+    for name in ('ABA031_RELEASE.md', 'ABA030_RELEASE.md', 'ABA028_LEGAL_RELEASE.md', 'ABA029_SECURITY_GATE.md', 'STAGE_12A_DEPLOYMENT_READINESS.md', 'VPS_DEPLOYMENT_RUNBOOK.md',
                  'VPS_DEPLOYMENT_READINESS.md', 'VPS_INSTALLATION.md', 'VPS_OPERATIONS.md',
                  'VPS_SECURITY.md', 'VPS_BACKUP_RECOVERY.md', 'VPS_LAUNCH_GATE.md',
                  'STAGE_12B_FINAL_DEPLOYMENT_VERIFICATION.md',

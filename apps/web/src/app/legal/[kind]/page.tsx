@@ -11,6 +11,6 @@ export default async function Document({params,searchParams}:{params:Promise<{ki
  if(v&&response.status===404)notFound();
  const doc=response.ok?await response.json():null;
  return <main className="public-card legal-document" id="main"><h1>{title}</h1>{doc?<><p>Редакция {doc.version} · дата вступления {new Date(doc.effective).toLocaleDateString("ru-RU",{timeZone:"Europe/Moscow"})}</p>
- <p>{doc.operator} · {doc.proprietor} · ИНН {doc.inn} · ОГРНИП {doc.ogrnip}</p><p>{doc.address} · {doc.contact} · {doc.privacy_contact}</p></>:<strong>Черновик для юридической проверки. Документ не действует.</strong>}
+ <p>{doc.operator} · {doc.proprietor} · ИНН {doc.inn} {doc.ogrnip ? " · ОГРНИП " + doc.ogrnip : doc.seller_status === "self_employed" ? " · Самозанятый" : null}</p><p>{doc.address} · {doc.contact} · {doc.privacy_contact}</p></>:<strong>Черновик для юридической проверки. Документ не действует.</strong>}
  <article style={{whiteSpace:"pre-wrap"}}>{doc?.text??draft}</article></main>;
 }
