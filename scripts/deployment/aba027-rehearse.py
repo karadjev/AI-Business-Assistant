@@ -137,9 +137,9 @@ def run(manifest_sha, image_sha, target_schema=49):
     invoke(rehearsal.backup_args(previous, Path(active_base[3]), active.PROJECT, backup) +
            ["backup", "--compose-override", active_base[7], "--expected-volume", record["postgres_active_volume"]],
            timeout=900)
-    check = digest(backup)
-    require(check == backup.with_suffix(".dump.sha256").read_text().strip(), "backup checksum mismatch")
-    print(f"Backup SHA-256 {check}", flush=True)
+    backup_sha256 = digest(backup)
+    require(backup_sha256 == backup.with_suffix(".dump.sha256").read_text().strip(), "backup checksum mismatch")
+    print(f"Backup SHA-256 {backup_sha256}", flush=True)
 
     invoke(["docker", "image", "load", "-i", str(archive)], timeout=600)
     projects = []
@@ -165,8 +165,8 @@ def run(manifest_sha, image_sha, target_schema=49):
                 start_clone(clone, target)
                 catalog(clone)
                 if target_schema >= 51:
-                    from legal_rehearsal import check
-                    check(sys.modules[__name__], clone)
+                    from legal_rehearsal import check as check_legal_rehearsal
+                    check_legal_rehearsal(sys.modules[__name__], clone)
                 rehearsal_scope.cleanup(existing, clone)
                 projects.remove(clone)
                 print(f"Restored production archive, migrated to {target_schema}, verified protected data, RLS, API, worker and pricing", flush=True)
@@ -194,12 +194,20 @@ def run(manifest_sha, image_sha, target_schema=49):
         check_schema(rehearsal.snapshot(active_base), source_schema)
         rehearsal_scope.verify_preserved(existing, rehearsal_scope.inventory())
     receipt = {"source_manifest": record["manifest_sha256"], "candidate_manifest": manifest_sha,
-               "source_schema": source_schema, "target_schema": target_schema, "backup_sha256": check,
+               "source_schema": source_schema, "target_schema": target_schema, "backup_sha256": backup_sha256,
                "restore": "pass", "rollback": "pass", "api_worker_pricing": "pass",
                "projects": [rehearsal_scope.PREFIX + tag for tag in tags],
                "preserved_resources": len(existing)}
-    (evidence / "rehearsal.json").write_text(json.dumps(receipt, indent=2) + "\n")
-    print(f"PASS rehearsal receipt: {evidence / 'rehearsal.json'}", flush=True)
+    path = evidence / "rehearsal.json"
+    payload = (json.dumps(receipt, indent=2, allow_nan=False) + "\n").encode()
+    require(re.fullmatch(r"[a-f0-9]{64}", receipt["backup_sha256"]), "invalid receipt backup digest")
+    with (evidence / "rehearsal.json.tmp").open("xb") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+    (evidence / "rehearsal.json.tmp").rename(path)
+    require(json.loads(path.read_bytes()) == receipt, "receipt readback mismatch")
+    print(f"PASS rehearsal receipt: {path} SHA-256 {digest(path)}", flush=True)
 
 
 def main():
