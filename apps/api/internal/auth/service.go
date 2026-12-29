@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -26,9 +27,10 @@ func Unavailable() error {
 }
 
 type User struct {
-	ID          string `json:"id"`
-	Email       string `json:"email"`
-	DisplayName string `json:"display_name"`
+	ID               string `json:"id"`
+	Email            string `json:"email"`
+	DisplayName      string `json:"display_name"`
+	MFASetupRequired bool   `json:"mfa_setup_required,omitempty"`
 }
 type Session struct {
 	User     User
@@ -330,14 +332,30 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Session, erro
 		return Session{}, Failure(401, "UNAUTHENTICATED", "Войдите в аккаунт")
 	}
 	session := Session{Hash: Hash(token)}
-	e := s.Pool.QueryRow(ctx, `SELECT id,email,display_name,csrf_hash FROM platform.session_user($1)`, session.Hash).Scan(&session.User.ID, &session.User.Email, &session.User.DisplayName, &session.CSRFHash)
+	tx, e := s.Pool.Begin(ctx)
+	if e != nil {
+		return Session{}, Unavailable()
+	}
+	defer tx.Rollback(ctx)
+	if _, e = tx.Exec(ctx, `SELECT set_config('app.session_hash',$1,true)`, hex.EncodeToString(session.Hash)); e != nil {
+		return Session{}, Unavailable()
+	}
+	e = tx.QueryRow(ctx, `SELECT id,email,display_name,csrf_hash,
+		NOT EXISTS (SELECT 1 FROM platform.account_mfa WHERE user_id=u.id AND enabled)
+		AND EXISTS (SELECT 1 FROM platform.list_organizations() o
+			JOIN platform.list_organization_access() a USING(id)
+			WHERE o.role='owner' OR a.can_manage_orders)
+		FROM platform.session_user($1) u`, session.Hash).Scan(&session.User.ID, &session.User.Email, &session.User.DisplayName, &session.CSRFHash, &session.User.MFASetupRequired)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return Session{}, Failure(401, "UNAUTHENTICATED", "Войдите в аккаунт")
 	}
 	if e != nil {
 		return Session{}, Unavailable()
 	}
-	if _, e = s.Pool.Exec(ctx, `SELECT platform.touch_session($1,$2::interval)`, session.Hash, fmt.Sprintf("%f seconds", s.Config.IdleTTL.Seconds())); e != nil {
+	if _, e = tx.Exec(ctx, `SELECT platform.touch_session($1,$2::interval)`, session.Hash, fmt.Sprintf("%f seconds", s.Config.IdleTTL.Seconds())); e != nil {
+		return Session{}, Unavailable()
+	}
+	if e = tx.Commit(ctx); e != nil {
 		return Session{}, Unavailable()
 	}
 	return session, nil

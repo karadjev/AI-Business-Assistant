@@ -96,6 +96,11 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 					fail(w, r, e)
 					return
 				}
+				if session.User.MFASetupRequired && path != "/api/v1/auth/mfa" &&
+					path != "/api/v1/auth/me" && path != "/api/v1/auth/logout" {
+					fail(w, r, auth.MFASetupRequired())
+					return
+				}
 				if method != "GET" && !s.CSRF(session, r.Header.Get("X-CSRF-Token")) {
 					writeError(w, r, 403, "CSRF_REJECTED", "Повторите действие после обновления страницы")
 					return
@@ -426,6 +431,10 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 		session, e := s.Authenticate(r.Context(), token(r))
 		if e != nil {
 			fail(w, r, e)
+			return
+		}
+		if session.User.MFASetupRequired {
+			fail(w, r, auth.MFASetupRequired())
 			return
 		}
 		if r.Method == "PATCH" && (r.Header.Get("Origin") != s.Config.Origin || !s.CSRF(session, r.Header.Get("X-CSRF-Token"))) {

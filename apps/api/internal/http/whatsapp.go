@@ -15,6 +15,10 @@ func whatsappRoutes(register func(string, string, func(http.ResponseWriter, *htt
 	base := "/api/v1/organizations/{id}/integrations/whatsapp"
 	for _, route := range []struct{ method, suffix string }{{"GET", "/operator"}, {"GET", "/provider"}, {"POST", "/provider/{resource}/revoke"}, {"GET", "/financial"}, {"GET", "/templates"}, {"POST", "/financial/{resource}/reconcile"}, {"POST", "/financial/check"}, {"GET", ""}, {"POST", "/connect"}, {"POST", "/control"}, {"POST", "/synthetic-updates"}, {"POST", "/deliveries/{resource}/resolve"}} {
 		register(route.method, base+route.suffix, func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+			if err := identity.RequireOperatorMFA(r.Context(), session, r.PathValue("id")); err != nil {
+				fail(w, r, err)
+				return
+			}
 			limitKey, limit := "whatsapp-config:", 30
 			if route.method == "GET" && (route.suffix == "/financial" || route.suffix == "/templates" || route.suffix == "/provider" || route.suffix == "/operator") {
 				limitKey = "whatsapp-financial-read:"

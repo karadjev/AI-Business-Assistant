@@ -298,6 +298,25 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		org, err := (organizations.Service{Pool: database.Pool}).CreateTest(ctx, session, "MFA test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if w := request("GET", "auth/me", nil, old, "", ""); w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte(`"mfa_setup_required":true`)) {
+			t.Fatal("owner enrollment required", w.Code)
+		}
+		for _, path := range []string{"organizations", "organizations/" + org.ID, "organizations/" + org.ID + "/team"} {
+			if w := request("GET", path, nil, old, "", ""); w.Code != 403 || !bytes.Contains(w.Body.Bytes(), []byte("MFA_SETUP_REQUIRED")) {
+				t.Fatal("unenrolled owner access", path, w.Code)
+			}
+		}
+		if _, err := admin.Exec(ctx, `INSERT INTO platform.wa_operator_grants(organization_id,user_id,expires_at,assigned_by)
+			SELECT $1,id,now()+interval '1 hour','control:synthetic' FROM platform.users WHERE email=$2`, org.ID, email); err != nil {
+			t.Fatal(err)
+		}
+		if w := request("GET", "organizations/"+org.ID+"/integrations/whatsapp/operator", nil, token, "", ""); w.Code != 403 || !bytes.Contains(w.Body.Bytes(), []byte("MFA_SETUP_REQUIRED")) {
+			t.Fatal("unenrolled operator access", w.Code)
+		}
 		if w := request("POST", "auth/mfa", map[string]string{}, old, "", cfg.Origin); w.Code != 403 {
 			t.Fatal("MFA CSRF", w.Code)
 		}
@@ -336,8 +355,12 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 		checkError(err, "MFA_REQUIRED")
 		_, _, _, err = service.Login(ctx, legacyEmail, legacyPassword, "", code)
 		checkError(err, "INVALID_MFA")
-		if _, _, _, err = service.Login(ctx, legacyEmail, legacyPassword, "", receipt.Codes[0]); err != nil {
+		_, enrolled, _, err := service.Login(ctx, legacyEmail, legacyPassword, "", receipt.Codes[0])
+		if err != nil {
 			t.Fatal(err)
+		}
+		if w := request("GET", "organizations/"+org.ID, nil, enrolled, "", ""); w.Code != 200 {
+			t.Fatal("enrolled owner access", w.Code)
 		}
 		_, _, _, err = service.Login(ctx, legacyEmail, legacyPassword, "", receipt.Codes[0])
 		checkError(err, "INVALID_MFA")
@@ -521,10 +544,16 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 			}
 		})
 	}
-	if err = migrate.Run(ctx, dsn, "down"); err != nil {
-		t.Fatal("rollback of the session trigger must preserve account data", err)
+	for _, version := range []int{53, 52} {
+		if err = migrate.Run(ctx, dsn, "down"); err != nil {
+			t.Fatal("compatible rollback must preserve account data", err)
+		}
+		var current int
+		if err = admin.QueryRow(ctx, "SELECT version FROM platform.service_metadata WHERE singleton").Scan(&current); err != nil || current != version {
+			t.Fatal("unexpected rollback schema", current, err)
+		}
 	}
 	if err = migrate.Run(ctx, dsn, "down"); err == nil {
-		t.Fatal("rollback would discard recorded acceptance")
+		t.Fatal("rollback would discard enrolled MFA")
 	}
 }

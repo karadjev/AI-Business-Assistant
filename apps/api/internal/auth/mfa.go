@@ -7,6 +7,7 @@ import (
 	"crypto/sha1"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -128,6 +129,33 @@ func (s *Service) EnrollMFA(ctx context.Context, session Session, code string) (
 		return "", nil, Unavailable()
 	}
 	return "", codes, nil
+}
+
+func MFASetupRequired() error {
+	return Failure(403, "MFA_SETUP_REQUIRED", "Подключите двухфакторную защиту перед доступом к организации")
+}
+
+// WhatsApp operator grants are scoped to one organization and can exist
+// independently of ordinary membership.
+func (s *Service) RequireOperatorMFA(ctx context.Context, session Session, org string) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return Unavailable()
+	}
+	defer tx.Rollback(ctx)
+	if _, err = tx.Exec(ctx, `SELECT set_config('app.session_hash',$1,true),set_config('app.organization_id',$2,true)`, hex.EncodeToString(session.Hash), org); err != nil {
+		return Unavailable()
+	}
+	var missing bool
+	err = tx.QueryRow(ctx, `SELECT platform.wa_is_operator($1)
+		AND NOT EXISTS (SELECT 1 FROM platform.account_mfa WHERE user_id=platform.current_user_id() AND enabled)`, org).Scan(&missing)
+	if err != nil {
+		return Unavailable()
+	}
+	if missing {
+		return MFASetupRequired()
+	}
+	return nil
 }
 
 func invalidFactor() error {
