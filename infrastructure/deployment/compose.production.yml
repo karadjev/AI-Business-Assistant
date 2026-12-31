@@ -78,7 +78,8 @@ services:
     logging: *logging
     security_opt: [no-new-privileges:true]
     healthcheck:
-      test: [CMD, pg_isready, -U, postgres, -d, aba_commercial]
+      # The image bootstraps roles on a socket-only server before starting TCP.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, aba_app, -d, aba_commercial]
       interval: 5s
       timeout: 3s
       retries: 24

@@ -21,6 +21,13 @@ FILES = {"manifest.json", "images.tar", "scripts/deployment/commercial_install.p
          "infrastructure/deployment/nginx.conf"}
 
 
+# These hashed files contain configuration only. Docker binds each file
+# read-only, and the PostgreSQL and Nginx processes use different runtime UIDs.
+RUNTIME_CONFIGS = {"infrastructure/deployment/init-roles.sql",
+                   "infrastructure/deployment/pg_hba.production.conf",
+                   "infrastructure/deployment/nginx.conf"}
+
+
 def copy(source, destination, maximum):
     with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
         info = os.fstat(stream.fileno())
@@ -55,6 +62,8 @@ def main():
             path.parent.mkdir(parents=True, exist_ok=True)
             with bundle.extractfile(member) as stream, path.open("xb") as target:
                 shutil.copyfileobj(stream, target)
+            if member.name in RUNTIME_CONFIGS:
+                path.chmod(0o444)
     manifest = json.loads((root / "manifest.json").read_bytes())
     for name in FILES - {"manifest.json", "images.tar"}:
         if hashlib.sha256((root / name).read_bytes()).hexdigest() != manifest["files"][name]:
