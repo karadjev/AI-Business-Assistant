@@ -25,6 +25,10 @@ type Auth struct {
 	SMTP                                 SMTP
 	Secure                               bool
 	EmailActionsDisabled                 bool
+	Production                           bool
+	RegistrationEnabled                  bool
+	PaymentShop, PaymentKey              string
+	PaymentTest                          bool
 	SessionTTL, IdleTTL, VerificationTTL time.Duration
 }
 
@@ -42,6 +46,22 @@ func LoadAuth(get func(string) string, env string) (Auth, error) {
 		return Auth{}, errors.New("PUBLIC_ORIGIN is invalid")
 	}
 	c.RegistrationLegal = RegistrationLegal{Version: get("ABA_REGISTRATION_LEGAL_VERSION"), Terms: get("ABA_REGISTRATION_TERMS_URL"), Privacy: get("ABA_REGISTRATION_PRIVACY_URL")}
+	c.Production = env == "production"
+	c.RegistrationEnabled = get("ABA_REGISTRATION_ENABLED") == "true"
+	if get("ABA_YOOKASSA_ENABLED") == "true" {
+		if !c.Production || get("ABA_RUNTIME_PROFILE") != "production" || !c.RegistrationEnabled ||
+			get("ABA_PAYMENT_APPROVED") != "true" || get("YOOKASSA_SHOP_ID") == "" || get("YOOKASSA_SECRET_KEY") == "" ||
+			(get("YOOKASSA_TEST") != "true" && get("YOOKASSA_TEST") != "false") {
+			return Auth{}, errors.New("payment provider requires explicit approval and an active registration profile")
+		}
+		c.PaymentShop, c.PaymentKey, c.PaymentTest = get("YOOKASSA_SHOP_ID"), get("YOOKASSA_SECRET_KEY"), get("YOOKASSA_TEST") == "true"
+	} else if get("YOOKASSA_SECRET_KEY") != "" || get("YOOKASSA_SHOP_ID") != "" {
+		return Auth{}, errors.New("payment credentials require provider authorization")
+	}
+	if c.Production && c.RegistrationEnabled && (get("ABA_RUNTIME_PROFILE") != "production" ||
+		c.EmailActionsDisabled || c.RegistrationLegal.Version == "" || get("SMTP_MODE") != "starttls") {
+		return Auth{}, errors.New("registration requires approved production documents and verified SMTP")
+	}
 	if legal := c.RegistrationLegal; legal != (RegistrationLegal{}) {
 		if !legalVersion.MatchString(legal.Version) || !legalURL(legal.Terms) || !legalURL(legal.Privacy) {
 			return Auth{}, errors.New("registration documents require a version and two HTTPS URLs")

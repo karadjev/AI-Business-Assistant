@@ -95,6 +95,28 @@ func (s Service) Status(ctx context.Context, t catalog.Tenant) (json.RawMessage,
 	if e != nil {
 		return nil, tenancy.Error(e)
 	}
+	if cloud, ok := s.Transport.(*CloudTransport); ok && !cloud.localOnly && cloud.enabled() {
+		var state map[string]json.RawMessage
+		if json.Unmarshal(b, &state) != nil {
+			return nil, auth.Unavailable()
+		}
+		var admitted bool
+		e = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM platform.channel_integrations
+		 WHERE organization_id=$1 AND channel='whatsapp' AND sending_enabled AND platform.wa_budget_admitted($2,id,$3,$4))`,
+			t.OrganizationID, s.Proof(), cloud.options.PlatformBudget*1000000, cloud.options.OrganizationBudget*1000000).Scan(&admitted)
+		if e != nil {
+			return nil, tenancy.Error(e)
+		}
+		state["mode"] = json.RawMessage(`"live"`)
+		if admitted {
+			state["live_enabled"] = json.RawMessage("true")
+			state["monetary_budget"], e = json.Marshal(cloud.options.OrganizationBudget)
+			if e != nil {
+				return nil, auth.Unavailable()
+			}
+		}
+		return json.Marshal(state)
+	}
 	return b, nil
 }
 func (s Service) Connect(ctx context.Context, t catalog.Tenant, in ConnectInput) (json.RawMessage, error) {
@@ -116,7 +138,12 @@ func (s Service) Connect(ctx context.Context, t catalog.Tenant, in ConnectInput)
 		allowed[u] = true
 	}
 	c := Config{OrganizationID: t.OrganizationID, IntegrationID: id, AppID: in.AppID, BusinessAccountID: in.BusinessID, PhoneNumberID: in.PhoneID, GraphVersion: in.GraphVersion, AccessToken: in.Credentials.AccessToken, AppSecret: in.Credentials.AppSecret, VerifyToken: in.Credentials.VerifyToken, AllowedUsers: allowed, Window: time.Duration(in.WindowSeconds) * time.Second}
-	if c.Validate() != nil || !stringsSynthetic(in.Credentials) {
+	cloud, live := s.Transport.(*CloudTransport)
+	if live {
+		if !cloud.enabled() || cloud.localOnly || !cloud.approvedConfig(c) {
+			return nil, auth.Failure(403, "LIVE_DISABLED", "Требуется подтверждённое подключение WhatsApp Cloud")
+		}
+	} else if c.Validate() != nil || !stringsSynthetic(in.Credentials) {
 		return nil, auth.Failure(422, "INVALID_MOCK_CONFIGURATION", "Только синтетическая конфигурация; секреты mock:...")
 	}
 	tx, e := s.begin(ctx, t)
@@ -130,7 +157,11 @@ func (s Service) Connect(ctx context.Context, t catalog.Tenant, in ConnectInput)
 		return nil, auth.Unavailable()
 	}
 	h := sha256.Sum256(s.Proof())
-	_, e = tx.Exec(ctx, `SELECT platform.channel_connect($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, id, t.OrganizationID, in.AppID, in.BusinessID, in.PhoneID, in.GraphVersion, cipher, h[:], in.WindowSeconds, in.RetentionDays)
+	query := `SELECT platform.channel_connect($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`
+	if live {
+		query = `SELECT platform.wa_connect_live($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`
+	}
+	_, e = tx.Exec(ctx, query, id, t.OrganizationID, in.AppID, in.BusinessID, in.PhoneID, in.GraphVersion, cipher, h[:], in.WindowSeconds, in.RetentionDays)
 	if e != nil {
 		return nil, tenancy.Error(e)
 	}
@@ -199,6 +230,12 @@ func (s Service) configuration(ctx context.Context, id string) (Config, error) {
 		allowed[u] = true
 	}
 	c := Config{OrganizationID: row.Organization, IntegrationID: id, AppID: row.App, BusinessAccountID: row.Business, PhoneNumberID: row.Phone, GraphVersion: row.Version, AccessToken: cred.AccessToken, AppSecret: cred.AppSecret, VerifyToken: cred.VerifyToken, AllowedUsers: allowed, Window: time.Duration(row.Seconds) * time.Second}
+	if cloud, ok := s.Transport.(*CloudTransport); ok && !cloud.localOnly {
+		if !cloud.enabled() || !cloud.approvedConfig(c) {
+			return Config{}, channel.ErrRejected
+		}
+		return c, nil
+	}
 	return c, c.Validate()
 }
 func (s Service) Challenge(ctx context.Context, id string, query map[string][]string) (string, error) {
@@ -213,7 +250,7 @@ func (s Service) Ingress(ctx context.Context, id, signature string, raw []byte) 
 	if e != nil {
 		return 0, e
 	}
-	events, e := (Adapter{Config: c}).Normalize(ctx, channel.Envelope{IntegrationID: id, Header: map[string]string{"X-Hub-Signature-256": signature}, Body: raw, ReceivedAt: time.Now().UTC()})
+	events, e := (Adapter{Config: c, Transport: s.Transport}).Normalize(ctx, channel.Envelope{IntegrationID: id, Header: map[string]string{"X-Hub-Signature-256": signature}, Body: raw, ReceivedAt: time.Now().UTC()})
 	if e != nil {
 		return 0, channel.ErrRejected
 	}

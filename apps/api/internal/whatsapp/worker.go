@@ -46,12 +46,16 @@ func (s Service) ProcessOne(ctx context.Context) (bool, error) {
 	case channel.Text, channel.Unsupported:
 		e = (channel.Engine{Chat: s.Chat}).Receive(ctx, t, m)
 	case channel.Interactive:
-		e = s.record(ctx, t, m, "customer", "Нажатие кнопки WhatsApp mock", map[string]any{"action": m.Action}, m.CorrelationID)
+		mode := "mock"
+		if _, live := s.Transport.(*CloudTransport); live {
+			mode = "live"
+		}
+		e = s.record(ctx, t, m, "customer", "Нажатие кнопки WhatsApp", map[string]any{"action": m.Action}, m.CorrelationID)
 		if e == nil {
 			var response channel.Response
 			response, e = (channel.Engine{Chat: s.Chat}).Action(ctx, t, m.ConversationID, m.Action)
 			if e == nil && response.Text != "" {
-				data := map[string]any{"channel_payload": response, "mode": "mock"}
+				data := map[string]any{"channel_payload": response, "mode": mode}
 				if response.OrderID != "" {
 					data["order_id"] = response.OrderID
 				}
@@ -217,6 +221,8 @@ func (s Service) SendOne(ctx context.Context) (bool, error) {
 			transport := s.Transport
 			if cloud, ok := transport.(*CloudTransport); ok {
 				admission.Simulation = cloud.localOnly
+				admission.PlatformBudget = cloud.options.PlatformBudget * 1000000
+				admission.OrganizationBudget = cloud.options.OrganizationBudget * 1000000
 				transport = cloud.withAdmission(admission)
 			}
 			if j.TemplateID != "" {

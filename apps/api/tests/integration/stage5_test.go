@@ -40,7 +40,7 @@ const roleFixturePassword = "Synthetic-Role-Change-Password-123!"
 
 func loginAfterRoleChange(t *testing.T, ctx context.Context, identity *auth.Service, old auth.Session) (auth.Session, string, string) {
 	t.Helper()
-	_, token, csrf, err := identity.Login(ctx, old.User.Email, roleFixturePassword, "")
+	_, token, csrf, err := identity.Login(ctx, old.User.Email, roleFixturePassword, "", nextFixtureFactor(old.User.ID))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +87,7 @@ func testStage5(t *testing.T, database *db.Database, admin *pgx.Conn, ctx contex
 		if e != nil {
 			t.Fatal(e)
 		}
+		session, token, csrf = enrollFixture(t, ctx, identity, session)
 		return fixture{catalog.Tenant{Session: session, OrganizationID: o.ID}, token, csrf}
 	}
 	a, b, real := makeFixture("orders-a", true), makeFixture("orders-b", true), makeFixture("untouched-pilot", false)

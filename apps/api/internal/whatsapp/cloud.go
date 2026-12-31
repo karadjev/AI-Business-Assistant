@@ -9,11 +9,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/channel"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 )
 
 // CloudError deliberately excludes upstream bodies, URLs, credentials and recipient IDs.
@@ -64,6 +66,18 @@ func NewCloudTransport(o CloudOptions) *CloudTransport {
 	return t
 }
 
+// RuntimeTransport keeps synthetic traffic on the offline adapter. The live
+// worker supplies the per-job database admission on its locked connection.
+func RuntimeTransport(c config.WhatsApp) Transport {
+	if c.Mode != "live" || !c.Authorized {
+		return WorkerTransport(c.Mode, c.Versions)
+	}
+	return NewCloudTransport(CloudOptions{
+		Enabled: true, ExternalAuthorized: true, SupportedVersions: c.Versions,
+		PlatformBudget: c.PlatformBudget, OrganizationBudget: c.OrganizationBudget,
+	})
+}
+
 // WorkerTransport selects the official client for configuration rehearsals.
 // External authorization, financial admission and live provisioning remain separate.
 func WorkerTransport(mode string, versions []string) Transport {
@@ -73,7 +87,7 @@ func WorkerTransport(mode string, versions []string) Transport {
 	return Mock{}
 }
 
-// Only package tests inject a local HTTP emulator; endpoints never come from users.
+// Only the offline transport can use an emulator. Endpoints never come from users.
 func newCloudTransport(o CloudOptions, rt http.RoundTripper) *CloudTransport {
 	if o.Timeout <= 0 || o.Timeout > 30*time.Second {
 		o.Timeout = 5 * time.Second
@@ -93,8 +107,7 @@ func (*CloudTransport) ValidateConfig(c Config) error {
 	if !validAccessToken(c.AccessToken) {
 		return channel.ErrRejected
 	}
-	c.AccessToken = "mock:validated-for-cloud"
-	return c.Validate()
+	return c.validateFields()
 }
 
 func (t *CloudTransport) Send(ctx context.Context, c Config, m channel.Message) (channel.SendResult, error) {
@@ -109,6 +122,12 @@ func (t *CloudTransport) SendTemplate(ctx context.Context, c Config, m channel.M
 
 func (t *CloudTransport) enabled() bool {
 	return t != nil && t.client != nil && t.options.Enabled && t.options.ExternalAuthorized && !t.options.Kill
+}
+
+func (t *CloudTransport) approvedConfig(c Config) bool {
+	return t.ValidateConfig(c) == nil && slices.Contains(t.options.SupportedVersions, c.GraphVersion) &&
+		!strings.HasPrefix(c.AccessToken, "mock:") && !strings.HasPrefix(c.AppSecret, "mock:") &&
+		!strings.HasPrefix(c.VerifyToken, "mock:")
 }
 
 var templateName = regexp.MustCompile(`^[a-z0-9_]{1,512}$`)
@@ -138,7 +157,7 @@ func (t *CloudTransport) send(ctx context.Context, c Config, m channel.Message, 
 			supported = true
 		}
 	}
-	if !supported || t.ValidateConfig(c) != nil || m.Channel != channel.WhatsApp || m.OrganizationID != c.OrganizationID || m.IntegrationID != c.IntegrationID || m.Direction != "outbound" || m.ExternalChatID != m.ExternalUserID || !digits.MatchString(m.ExternalChatID) || !c.AllowedUsers[m.ExternalUserID] || m.CorrelationID == "" || len(m.CorrelationID) > 200 {
+	if !supported || t.ValidateConfig(c) != nil || (!t.localOnly && !t.approvedConfig(c)) || m.Channel != channel.WhatsApp || m.OrganizationID != c.OrganizationID || m.IntegrationID != c.IntegrationID || m.Direction != "outbound" || m.ExternalChatID != m.ExternalUserID || !digits.MatchString(m.ExternalChatID) || !c.AllowedUsers[m.ExternalUserID] || m.CorrelationID == "" || len(m.CorrelationID) > 200 {
 		return fail("INVALID_REQUEST")
 	}
 	if ctx.Err() != nil {

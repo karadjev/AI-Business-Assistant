@@ -115,7 +115,7 @@ func testPreliveMatrix(t *testing.T, d *db.Database, admin *pgx.Conn, ctx contex
 	client := &http.Client{Transport: direct, Timeout: 6 * time.Second}
 	user := func(name string) (auth.Session, string, string) {
 		uid, token, csrf := auth.UUID(), auth.Token(), auth.Token()
-		if _, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,'synthetic',$3,now())`, uid, strings.ToLower(name)+"@prelive.example.test", name); e != nil {
+		if _, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,$4,$3,now())`, uid, strings.ToLower(name)+"@prelive.example.test", name, auth.PasswordHash(roleFixturePassword)); e != nil {
 			t.Fatal(e)
 		}
 		if _, e := admin.Exec(ctx, `INSERT INTO platform.sessions(id,user_id,token_hash,csrf_hash,expires_at,idle_expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour',now()+interval '1 hour')`, auth.UUID(), uid, auth.Hash(token), auth.Hash(csrf)); e != nil {
@@ -141,6 +141,8 @@ func testPreliveMatrix(t *testing.T, d *db.Database, admin *pgx.Conn, ctx contex
 		if _, e = admin.Exec(ctx, `INSERT INTO platform.organization_members(organization_id,user_id,role,can_manage_orders) VALUES($1,$2,'member',true)`, org.ID, member.User.ID); e != nil {
 			t.Fatal(e)
 		}
+		session, cookie, csrf = enrollFixture(t, ctx, identity, session)
+		member, _, _ = enrollFixture(t, ctx, identity, member)
 		shop := preliveShop{owner: catalog.Tenant{Session: session, OrganizationID: org.ID}, staff: catalog.Tenant{Session: member, OrganizationID: org.ID}, cookie: cookie, csrf: csrf, price: int64(i+1)*110000 + 99, bot: 91001 + int64(i), phone: fmt.Sprint(41001 + i), secret: auth.Token()}
 		raw, e := cat.CreateProduct(ctx, shop.owner, catalog.Input{Name: name + " synthetic phone", SKU: "PHONE8V", PriceAmount: shop.price})
 		if e != nil {

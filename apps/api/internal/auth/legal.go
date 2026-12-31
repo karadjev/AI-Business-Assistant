@@ -34,6 +34,18 @@ func CurrentEdition(ctx context.Context, db legalReader) (Edition, error) {
 	return e, nil
 }
 
+// The public signup surface and the write path must agree on the same edition.
+func (s *Service) RegistrationEdition(ctx context.Context) (Edition, error) {
+	if s.Config.Production && !s.Config.RegistrationEnabled {
+		return Edition{}, nil
+	}
+	edition, err := CurrentEdition(ctx, s.Pool)
+	if s.Config.Production && edition.Version != s.Config.RegistrationLegal.Version {
+		return Edition{}, err
+	}
+	return edition, err
+}
+
 // The activation trigger takes the exclusive side of this transaction lock.
 func lockedEdition(ctx context.Context, tx pgx.Tx) (Edition, error) {
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock_shared(510028,1)"); err != nil {

@@ -31,7 +31,7 @@ func testStage23CollaborationHTTP(t *testing.T, d *db.Database, admin *pgx.Conn,
 	key := bytes.Repeat([]byte{81}, 32)
 	identity := auth.New(d.Pool, config.Auth{EmailKey: key, Origin: origin, SessionTTL: time.Hour, IdleTTL: time.Hour})
 	user, token, csrf := auth.UUID(), auth.Token(), auth.Token()
-	if _, err := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,'synthetic','Agent approval',now())`, user, user+"@agent-approval.example.test"); err != nil {
+	if _, err := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,$3,'Agent approval',now())`, user, user+"@agent-approval.example.test", auth.PasswordHash(roleFixturePassword)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := admin.Exec(ctx, `INSERT INTO platform.sessions(id,user_id,token_hash,csrf_hash,expires_at,idle_expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour',now()+interval '1 hour')`, auth.UUID(), user, auth.Hash(token), auth.Hash(csrf)); err != nil {
@@ -45,6 +45,7 @@ func testStage23CollaborationHTTP(t *testing.T, d *db.Database, admin *pgx.Conn,
 	if err != nil {
 		t.Fatal(err)
 	}
+	session, token, csrf = enrollFixture(t, ctx, identity, session)
 	h := httpapi.NewHandler(d, slog.New(slog.NewTextHandler(io.Discard, nil)), 3*time.Second, 16384, identity)
 	root := "/api/v1/organizations/" + org.ID
 	request := func(method, path string, input any, authorizedCSRF bool, want int) []byte {

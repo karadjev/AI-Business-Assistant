@@ -92,6 +92,9 @@ func TestDatabaseAndMigrations(t *testing.T) {
 		version int
 		name    string
 	}{
+		{56, "commercial agents"},
+		{55, "commercial billing"},
+		{54, "commercial channel admission"},
 		{53, "self-employed legal edition"},
 		{52, "member session revocation"},
 		{51, "account MFA"},
@@ -350,6 +353,7 @@ func TestDatabaseAndMigrations(t *testing.T) {
 			}
 		}
 	}
+	clearFixtureFactors(t, ctx, conn)
 	rollbackTo(29)
 	if e = migrate.Run(ctx, migrationDSN, "down"); e == nil {
 		t.Fatal("populated draft history rollback allowed")
@@ -364,6 +368,7 @@ func TestDatabaseAndMigrations(t *testing.T) {
 	t.Run("stage262-industry", func(t *testing.T) { testStage262Industry(t, database, conn, ctx) })
 	t.Run("stage262-service-closure", func(t *testing.T) { testStage262ServiceClosure(t, database, conn, ctx) })
 	testAudit8A(t, database, conn, ctx)
+	clearFixtureFactors(t, ctx, conn)
 	rollbackTo(30)
 	if err := migrate.Run(ctx, migrationDSN, "down"); err == nil {
 		t.Fatal("vehicle-service capability rollback should refuse when profile data exists")

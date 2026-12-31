@@ -34,7 +34,16 @@ func TestLoadInvalid(t *testing.T) {
 	}
 }
 func TestLoadOverrides(t *testing.T) {
-	c, err := Load(lookup(map[string]string{"APP_ENV": "production", "DATABASE_URL": "postgresql://aba_app:secret@db/aba?sslmode=verify-full", "HTTP_ADDR": "127.0.0.1:9000", "DB_TIMEOUT": "100ms", "REQUEST_TIMEOUT": "500ms", "SHUTDOWN_TIMEOUT": "2s", "MAX_BODY_BYTES": "500", "DB_MAX_CONNECTIONS": "3", "LOG_LEVEL": "warn"}))
+	settings := productionSettings()
+	settings["DATABASE_URL"] = "postgresql://aba_app:secret@postgres/aba_commercial?sslmode=verify-full&sslrootcert=/run/secrets/db_ca"
+	settings["HTTP_ADDR"] = "127.0.0.1:9000"
+	settings["DB_TIMEOUT"] = "100ms"
+	settings["REQUEST_TIMEOUT"] = "500ms"
+	settings["SHUTDOWN_TIMEOUT"] = "2s"
+	settings["MAX_BODY_BYTES"] = "500"
+	settings["DB_MAX_CONNECTIONS"] = "3"
+	settings["LOG_LEVEL"] = "warn"
+	c, err := Load(lookup(settings))
 	if err != nil {
 		t.Fatal(err)
 	}

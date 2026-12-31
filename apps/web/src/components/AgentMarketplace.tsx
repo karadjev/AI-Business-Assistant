@@ -7,14 +7,14 @@ import type {Marketplace} from "@/lib/subscriptions";
 
 type Line = {product_code:string; amount:number; starts_at:string|null; ends_at:string|null};
 type Invoice = {
-  id:string; amount:number; refunded:number; status:"pending"|"paid"|"partially_refunded"|"refunded";
+  id:string; amount:number; refunded:number; status:"cancelled"|"pending"|"paid"|"partially_refunded"|"refunded";
   created_at:string; lines:Line[];
 };
-type Billing = {test_checkout:boolean; access_model:"individual"|"full_business"|"legacy"|"synthetic"|"unavailable"; auto_renew:boolean; active_products:string[]; invoices:Invoice[]};
+type Billing = {commercial_checkout?:boolean;test_checkout:boolean; access_model:"individual"|"full_business"|"legacy"|"synthetic"|"unavailable"; auto_renew:boolean; active_products:string[]; invoices:Invoice[]};
 type Confirmation = {version:string;codes:string[];total:number};
 
 const invoiceStatus = {
-  pending:"Ожидает тестового платежа", paid:"Оплачен", partially_refunded:"Частичный возврат", refunded:"Возвращён",
+  cancelled:"Отменён", pending:"Ожидает платежа", paid:"Оплачен", partially_refunded:"Частичный возврат", refunded:"Возвращён",
 };
 const names:Record<string,string> = {
   CUSTOMER_SUPPORT:"Поддержка клиентов", SALES:"Продажи", INVENTORY:"Товары и остатки",
@@ -98,7 +98,20 @@ export function AgentMarketplace({org,marketplace,billing}:{org:string;marketpla
     void run(async()=>{
       const selection = order.codes.join(",");
       if (retry.current?.selection!==selection) retry.current={selection,key:crypto.randomUUID()};
-      const result:Billing = await api("/agent-billing",{action:"invoice",offer_version:order.version,product_codes:order.codes,request_key:retry.current.key});
+      const result:Billing & {confirmation_url?:string;status?:string} = await api("/agent-billing",{action:"invoice",offer_version:order.version,product_codes:order.codes,request_key:retry.current.key});
+      if(history?.commercial_checkout){
+        if(result.status==="pending" && result.confirmation_url){
+          const url=new URL(result.confirmation_url);
+          if(url.protocol!=="https:"||url.username||url.password||url.port||
+            (url.hostname!=="yookassa.ru"&&!url.hostname.endsWith(".yookassa.ru")))throw new Error("Не удалось проверить адрес оплаты.");
+          window.location.assign(url.href);
+          return;
+        }
+        setHistory(await api("/agent-billing"));
+        setConfirmation(null);
+        setNotice("Статус счёта обновлён. Доступ изменится после подтверждения провайдера.");
+        return;
+      }
       retry.current=null;
       setConfirmation(null);
       setHistory(previous=>({...result,invoices:[
@@ -122,26 +135,26 @@ export function AgentMarketplace({org,marketplace,billing}:{org:string;marketpla
     </div>
     <p>Переход между тарифами доступен после окончания оплаченного периода. Чтобы сменить тариф, заранее отключите автопродление. Подключение дополнительных агентов оформляется отдельно.</p>
     <SubscriptionPicker marketplace={marketplace}>{(codes,total)=><div className="subscription-actions">
-      {history?.test_checkout
+      {history?.test_checkout || history?.commercial_checkout
         ? <button className="button primary" disabled={!codes.length||busy||pending||confirmation!==null} onClick={()=>review(codes,total)}>
-          {busy?"Подождите…":"Проверить и оформить тестовый счёт"}
+          {busy?"Подождите…":history.commercial_checkout?"Проверить и оформить счёт":"Проверить и оформить тестовый счёт"}
         </button>
         : <p>Онлайн-оплата недоступна. Выбор тарифа сохранён в этом браузере.</p>}
     </div>}</SubscriptionPicker>
-    {confirmation&&<section className="public-card" aria-label="Подтверждение тестового счёта">
+    {confirmation&&<section className="public-card" aria-label={history?.commercial_checkout?"Подтверждение счёта":"Подтверждение тестового счёта"}>
       <h3>Проверьте тестовый счёт</h3>
       <p>{confirmation.codes.map(code=>names[code]??code).join(", ")} · {money(confirmation.total)} за месяц.</p>
-      <p>Тестовый счёт не запускает списание.</p><label><input type="checkbox" checked={offer} onChange={e=>setOffer(e.target.checked)}/> Принимаю <a href={"/legal/offer?v="+confirmation.version} target="_blank" rel="noreferrer">публичную оферту</a></label>
+      <p>{history?.commercial_checkout?"Оплата на защищённой странице ЮKassa.":"Тестовый счёт не запускает списание."}</p><label><input type="checkbox" checked={offer} onChange={e=>setOffer(e.target.checked)}/> Принимаю <a href={"/legal/offer?v="+confirmation.version} target="_blank" rel="noreferrer">публичную оферту</a></label>
       <div className="subscription-actions">
-        <button className="button primary" disabled={busy||!offer} onClick={()=>invoice(confirmation)}>Создать тестовый счёт</button>
+        <button className="button primary" disabled={busy||!offer} onClick={()=>invoice(confirmation)}>{history?.commercial_checkout?"Перейти к оплате":"Создать тестовый счёт"}</button>
         <button className="button secondary" disabled={busy} onClick={()=>{setConfirmation(null);setNotice("Оформление отменено. Счёт не создан.");}}>Отменить оформление</button>
       </div>
     </section>}
-    {history?.test_checkout&&<section aria-label="Тестовые счета">
-      <h3>Тестовые счета</h3>
+    {(history?.test_checkout||history?.commercial_checkout)&&<section aria-label={history.commercial_checkout?"Счета":"Тестовые счета"}>
+      <h3>{history.commercial_checkout?"Счета":"Тестовые счета"}</h3>
       <div className="subscription-actions">
         <button type="button" className="button secondary" disabled={busy} onClick={()=>void run(async()=>setHistory(await api("/agent-billing")))}>Обновить счета</button>
-        {history.invoices.some(invoice=>invoice.status==="paid"||invoice.status==="partially_refunded")&&
+        {history.test_checkout&&history.invoices.some(invoice=>invoice.status==="paid"||invoice.status==="partially_refunded")&&
           <button type="button" className="button secondary" disabled={busy} onClick={()=>void run(async()=>setHistory(await api("/agent-billing",{action:"renewal",auto_renew:!history.auto_renew})))}>
             {history.auto_renew?"Отменить автопродление":"Разрешить автопродление"}
           </button>}

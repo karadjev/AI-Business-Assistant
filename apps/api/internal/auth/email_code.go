@@ -53,7 +53,8 @@ func (s *Service) RequestEmailCode(ctx context.Context, address string, consentV
 	if len(consentVersion) == 1 {
 		consent = consentVersion[0]
 	}
-	existingOnly := edition.Version == "" || (edition.ConsentRequired && consent != edition.Version)
+	existingOnly := edition.Version == "" || (edition.ConsentRequired && consent != edition.Version) ||
+		(s.Config.Production && (!s.Config.RegistrationEnabled || s.Config.RegistrationLegal.Version != edition.Version))
 	if existingOnly {
 		var exists bool
 		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT FROM platform.users WHERE email=$1 AND email_verified_at IS NOT NULL)", email).Scan(&exists); err != nil {
@@ -175,7 +176,7 @@ func (s *Service) VerifyEmailCode(ctx context.Context, address, id, code, legalV
 	err = tx.QueryRow(ctx, `SELECT id,email,display_name FROM platform.users
 	 WHERE email=$1 AND email_verified_at IS NOT NULL FOR UPDATE`, email).Scan(&user.ID, &user.Email, &user.DisplayName)
 	if errors.Is(err, pgx.ErrNoRows) {
-		if legal.Version == "" {
+		if legal.Version == "" || (s.Config.Production && (!s.Config.RegistrationEnabled || s.Config.RegistrationLegal.Version != legal.Version)) {
 			return User{}, "", "", Failure(503, "REGISTRATION_UNAVAILABLE", "Регистрация временно недоступна")
 		}
 		if legalVersion != legal.Version || (legal.ConsentRequired && consent != legal.Version) {

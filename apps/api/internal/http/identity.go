@@ -186,7 +186,7 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 		writeJSON(w, 200, map[string]any{"user": user})
 	})
 	register("/api/v1/auth/registration-options", "GET", false, func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
-		e, err := auth.CurrentEdition(r.Context(), s.Pool)
+		e, err := s.RegistrationEdition(r.Context())
 		if err != nil {
 			fail(w, r, err)
 			return
@@ -253,7 +253,7 @@ func identityRoutes(mux *http.ServeMux, s *auth.Service, chat *conversations.Ser
 		if !decode(w, r, &in) {
 			return
 		}
-		edition, err := auth.CurrentEdition(r.Context(), s.Pool)
+		edition, err := s.RegistrationEdition(r.Context())
 		if err != nil {
 			fail(w, r, err)
 			return

@@ -23,8 +23,11 @@ EXPECTED_FORCED_RLS_TABLES = {16: 45, 29: 62, 30: 62, 31: 62}
 HERE = Path(__file__).resolve().parent
 
 def digest(path):
+    checksum = hashlib.sha256()
     with path.open('rb') as f:
-        return hashlib.file_digest(f, 'sha256').hexdigest()
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            checksum.update(chunk)
+    return checksum.hexdigest()
 
 def invoke(args, *, data=None, timeout=60):
     result = subprocess.run(args, input=data, capture_output=True, text=True, timeout=timeout,
@@ -98,12 +101,14 @@ def resource_storage(a, info):
             'storage_scope': 'QA host paths; Engine disk NOT VERIFIED' if a.local_qa else 'native Docker filesystem',
             'observed_application_usage': 'NOT MEASURED'}
 
-def check_secrets(cfg, local_qa):
+def check_secrets(cfg, local_qa, *, commercial=False):
     private_keys = {'database_url':10001, 'migration_database_url':10001,
                     'auth_email_key':10001, 'retention_key':10001,
                     'telegram_key':10001, 'whatsapp_key':10001,
                     'admin_password':70, 'app_password':70, 'migrator_password':70,
                     'db_key':70, 'proxy_key':101}
+    if commercial:
+        del private_keys['telegram_key'], private_keys['whatsapp_key']
     expected = set(private_keys) | {'db_ca','db_certificate','proxy_certificate'}
     if set(cfg.get('secrets', {})) != expected:
         raise ValueError('unexpected or missing secret definitions')
@@ -122,7 +127,7 @@ def check_secrets(cfg, local_qa):
             raise ValueError('database passwords require independent random hex values')
     if len({values[name].strip() for name in ('admin_password','app_password','migrator_password')}) != 3:
         raise ValueError('database role credentials must differ')
-    encryption_keys = ('auth_email_key', 'retention_key', 'telegram_key', 'whatsapp_key')
+    encryption_keys = ('auth_email_key', 'retention_key') if commercial else ('auth_email_key', 'retention_key', 'telegram_key', 'whatsapp_key')
     for name in encryption_keys:
         if not re.fullmatch(rb'[0-9a-fA-F]{64}\n?', values[name]):
             raise ValueError('encryption key format invalid')
@@ -133,7 +138,8 @@ def check_secrets(cfg, local_qa):
         options = parse_qs(u.query)
         password = values['app_password' if role == 'aba_app' else 'migrator_password'].decode().strip()
         if (u.scheme not in ('postgres','postgresql') or u.hostname != 'postgres'
-                or u.username != role or u.path != '/aba_stage'
+                or u.username != role or u.path != ('/aba_commercial' if commercial else '/aba_stage')
+                or (commercial and (u.scheme != 'postgresql' or u.port is not None or u.fragment or len(options) != 2))
                 or u.password is None or unquote(u.password) != password
                 or options.get('sslmode') != ['verify-full']
                 or options.get('sslrootcert') != ['/run/secrets/db_ca']):

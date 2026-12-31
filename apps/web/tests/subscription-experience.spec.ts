@@ -1,3 +1,4 @@
+import {enrollBrowserOwner} from "./owner-mfa";
 import {test,expect} from "@playwright/test";
 import {createHmac,randomUUID} from "node:crypto";
 import {execFileSync} from "node:child_process";
@@ -45,6 +46,8 @@ test("public pricing, saved selection, and signed test payment",async({page,requ
   await page.getByLabel("Email",{exact:true}).fill(fixture.owner.email);
   await page.getByLabel("Пароль",{exact:true}).fill(fixture.owner.password);
   await page.getByRole("button",{name:"Войти",exact:true}).click();
+  await expect(page.getByRole("heading",{name:"Двухфакторная защита"})).toBeVisible();
+  await enrollBrowserOwner(page, fixture.owner.email, fixture.owner.password);
   await page.getByRole("link",{name:"Продолжить выбор подписки"}).click();
   await expect(page.getByRole("radio",{name:/Полный бизнес/})).toBeChecked();
   const review = page.getByRole("button",{name:"Проверить и оформить тестовый счёт"});
@@ -74,7 +77,7 @@ test("public pricing, saved selection, and signed test payment",async({page,requ
   await expect(page.getByRole("button",{name:"Создать тестовый счёт"})).toBeDisabled();
   await page.getByRole("checkbox",{name:/Принимаю.*оферту/}).check();
   await page.getByRole("button",{name:"Создать тестовый счёт"}).click();
-  await expect(page.getByText(/Ожидает тестового платежа/)).toBeVisible();
+  await expect(page.getByText(/Ожидает платежа/)).toBeVisible();
   const {invoices:[invoice]} = await (await page.request.get(billingPath)).json();
   expect(invoice).toMatchObject({amount:1800000,status:"pending"});
   const commands = await page.context().newPage();

@@ -5,8 +5,10 @@ package integration
 import (
 	"bytes"
 	"context"
+
 	"encoding/hex"
 	"encoding/json"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
@@ -42,7 +44,7 @@ func clearSyntheticLegal(t *testing.T, ctx context.Context, admin *pgx.Conn) {
 	if err := admin.QueryRow(ctx, "SELECT marker='aba-synthetic-isolated' FROM platform.test_safety WHERE singleton").Scan(&isolated); err != nil || !isolated {
 		t.Fatal("isolated legal fixture required")
 	}
-	if _, err := admin.Exec(ctx, `TRUNCATE platform.legal_events,platform.privacy_requests,platform.legal_activation,platform.email_login_challenges,platform.legal_editions;INSERT INTO platform.legal_activation(singleton) VALUES(true)`); err != nil {
+	if _, err := admin.Exec(ctx, `TRUNCATE platform.commercial_ai_approval,platform.yoo_admission,platform.wa_live_approval,platform.legal_events,platform.privacy_requests,platform.legal_activation,platform.email_login_challenges,platform.legal_editions;INSERT INTO platform.legal_activation(singleton) VALUES(true)`); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -178,8 +180,17 @@ func testIdentity(t *testing.T, database *db.Database, admin *pgx.Conn, ctx cont
 	tokenB = mailToken(emailB, "verify-email")
 	expect(request(b, "POST", "/api/v1/auth/verify-email", map[string]string{"token": tokenB}, true, false), 204)
 	expect(request(a, "POST", "/api/v1/auth/login", map[string]string{"email": emailA, "password": "Wrong-Password-123!"}, true, false), 401)
+	factors := map[string][]string{}
+	nextFactor := func(email string) string {
+		codes := factors[email]
+		if len(codes) == 0 {
+			return ""
+		}
+		factors[email] = codes[1:]
+		return codes[0]
+	}
 	login := func(c *client, email string) {
-		w := request(c, "POST", "/api/v1/auth/login", map[string]string{"email": email, "password": password}, true, false)
+		w := request(c, "POST", "/api/v1/auth/login", map[string]string{"email": email, "password": password, "factor": nextFactor(email)}, true, false)
 		expect(w, 200)
 		c.cookies = w.Result().Cookies()
 		for _, cookie := range c.cookies {
@@ -213,6 +224,30 @@ func testIdentity(t *testing.T, database *db.Database, admin *pgx.Conn, ctx cont
 		return o.ID
 	}
 	orgA, orgB := create(a, "Shop A"), create(b, "Shop B")
+	for email, account := range map[string]*client{emailA: a, emailB: b} {
+		w := request(account, "POST", "/api/v1/auth/mfa", map[string]string{}, true, true)
+		expect(w, 200)
+		var setup struct {
+			Key string `json:"key"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &setup); err != nil {
+			t.Fatal(err)
+		}
+		code := syntheticCode(t, setup.Key)
+		w = request(account, "POST", "/api/v1/auth/mfa", map[string]string{"code": code}, true, true)
+		expect(w, 200)
+		var receipt struct {
+			Codes []string `json:"recovery_codes"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &receipt); err != nil || len(receipt.Codes) != 10 {
+			t.Fatal("MFA enrollment")
+		}
+		factors[email] = receipt.Codes
+		login(account, email)
+		if _, err := s.DeliverOne(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
 	orgA2 := create(a, "Shop A2")
 	expect(request(a, "GET", "/api/v1/organizations/"+orgA2, nil, false, false), 200)
 	expect(request(a, "GET", "/api/v1/organizations/"+orgB, nil, false, false), 404)
@@ -386,7 +421,7 @@ func testIdentity(t *testing.T, database *db.Database, admin *pgx.Conn, ctx cont
 	production.Secure = true
 	production.Origin = "https://platform.example.test"
 	secureHandler := httpapi.NewHandler(database, slog.New(slog.NewJSONHandler(io.Discard, nil)), 5*time.Second, 16384, auth.New(database.Pool, production))
-	body, _ := json.Marshal(map[string]string{"email": emailB, "password": password})
+	body, _ := json.Marshal(map[string]string{"email": emailB, "password": password, "factor": nextFactor(emailB)})
 	req := httptest.NewRequest("POST", "/api/v1/auth/login", bytes.NewReader(body))
 	req.RemoteAddr = "127.0.0.2:1234"
 	req.Header.Set("Content-Type", "application/json")
@@ -425,7 +460,7 @@ func testIdentity(t *testing.T, database *db.Database, admin *pgx.Conn, ctx cont
 		t.Fatal(e)
 	}
 	expect(request(b, "GET", "/api/v1/auth/me", nil, false, false), 401)
-	activeLogin := request(b, "POST", "/api/v1/auth/login", map[string]string{"email": emailB, "password": password}, true, false)
+	activeLogin := request(b, "POST", "/api/v1/auth/login", map[string]string{"email": emailB, "password": password, "factor": nextFactor(emailB)}, true, false)
 	expect(activeLogin, 200)
 	b.cookies = activeLogin.Result().Cookies()
 	expect(request(b, "GET", "/api/v1/auth/me", nil, false, false), 200)
@@ -457,5 +492,5 @@ func testIdentity(t *testing.T, database *db.Database, admin *pgx.Conn, ctx cont
 	expect(request(a, "POST", "/api/v1/auth/password-reset/confirm", map[string]string{"token": resetToken, "password": newPassword}, true, false), 204)
 	expect(request(a, "POST", "/api/v1/auth/password-reset/confirm", map[string]string{"token": resetToken, "password": password}, true, false), 422)
 	expect(request(b, "GET", "/api/v1/auth/me", nil, false, false), 401)
-	expect(request(a, "POST", "/api/v1/auth/login", map[string]string{"email": emailB, "password": newPassword}, true, false), 200)
+	expect(request(a, "POST", "/api/v1/auth/login", map[string]string{"email": emailB, "password": newPassword, "factor": nextFactor(emailB)}, true, false), 200)
 }

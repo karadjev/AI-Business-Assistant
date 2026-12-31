@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/migrate"
 )
 
@@ -18,6 +19,11 @@ func main() {
 		os.Exit(1)
 	}
 	dsn := os.Getenv("MIGRATION_DATABASE_URL")
+	if os.Getenv("APP_ENV") == "production" && (os.Getenv("ABA_RUNTIME_PROFILE") != "production" ||
+		config.ValidateCommercialDatabase(dsn, "aba_migrator") != nil) {
+		log.Error("invalid commercial migration target")
+		os.Exit(1)
+	}
 	u, err := url.Parse(dsn)
 	if err != nil || u == nil || u.User == nil || u.User.Username() != "aba_migrator" || u.Hostname() == "" || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		log.Error("MIGRATION_DATABASE_URL must use aba_migrator")

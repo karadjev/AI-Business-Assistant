@@ -71,6 +71,7 @@ func testStage6(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Conte
 		if e != nil {
 			t.Fatal(e)
 		}
+		session, token, csrf = enrollFixture(t, ctx, identity, session)
 		return fixture{catalog.Tenant{Session: session, OrganizationID: o.ID}, token, csrf}
 	}
 	a, b := makeOwner("telegram-a"), makeOwner("telegram-b")

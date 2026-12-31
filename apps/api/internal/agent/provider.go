@@ -157,7 +157,7 @@ func (p Compatible) Generate(ctx context.Context, r Request) (Response, error) {
 	specialTool := ""
 	if len(r.Tools) == 1 {
 		name := r.Tools[0].Function.Name
-		if name == reportLanguage || p.loopback && name == localDecisionTool {
+		if name == reportLanguage || name == ReviewTaskTool || p.loopback && name == localDecisionTool {
 			specialTool = name
 			body["tool_choice"] = map[string]any{"type": "function", "function": map[string]string{"name": name}}
 			body["temperature"] = 0
@@ -265,6 +265,12 @@ func (p Compatible) Generate(ctx context.Context, r Request) (Response, error) {
 		call.ID, call.Type, call.Function.Name = "local-decision", "function", specialTool
 		call.Function.Arguments = choice.Message.Content
 		result.Calls = []Call{call}
+	}
+	if specialTool == ReviewTaskTool {
+		if len(result.Calls) != 1 || result.Calls[0].Type != "function" || result.Calls[0].ID == "" || result.Calls[0].Function.Name != ReviewTaskTool {
+			return Response{}, errors.New("invalid agent review")
+		}
+		return result, nil
 	}
 	if specialTool == localDecisionTool {
 		// The orchestration layer validates against this request's dynamic FAQ choices.

@@ -41,6 +41,18 @@ func (s Service) Billing(ctx context.Context, session auth.Session, org string, 
 	defer tx.Rollback(ctx)
 
 	var invoice *string
+	var available bool
+	if s.Checkout != nil {
+		if err = tx.QueryRow(ctx, "SELECT platform.yoo_available($1,$2)", s.Checkout.proof, org).Scan(&available); err != nil {
+			return nil, auth.Unavailable()
+		}
+		if available && change != nil && change.Action == "invoice" {
+			if err = tx.Rollback(ctx); err != nil {
+				return nil, auth.Unavailable()
+			}
+			return s.checkout(ctx, session, org, change)
+		}
+	}
 	if change != nil {
 		switch change.Action {
 		case "invoice":
@@ -80,6 +92,18 @@ func (s Service) Billing(ctx context.Context, session auth.Session, org string, 
 	var result json.RawMessage
 	if err = tx.QueryRow(ctx, "SELECT platform.agent_billing_state($1,$2)", org, invoice).Scan(&result); err != nil {
 		return nil, billingError(err)
+	}
+	if available {
+		var data map[string]json.RawMessage
+		if json.Unmarshal(result, &data) != nil {
+			return nil, auth.Unavailable()
+		}
+		data["commercial_checkout"] = json.RawMessage("true")
+		data["test_checkout"] = json.RawMessage("false")
+		result, err = json.Marshal(data)
+		if err != nil {
+			return nil, auth.Unavailable()
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return nil, billingError(err)

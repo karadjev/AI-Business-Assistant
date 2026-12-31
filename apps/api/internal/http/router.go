@@ -7,6 +7,7 @@ import (
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/conversations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/instagram"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/specialists"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/telegram"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/whatsapp"
@@ -77,7 +78,7 @@ func NewHandlerWithChannels(db Readiness, log *slog.Logger, timeout time.Duratio
 		if tg.Config.Enabled {
 			telegramWebhook(mux, tg)
 		}
-		wa := &whatsapp.Service{Pool: identity.Pool, Key: waConfig.Key, Chat: chat, Transport: whatsapp.Mock{}}
+		wa := &whatsapp.Service{Pool: identity.Pool, Key: waConfig.Key, Chat: chat, Transport: whatsapp.RuntimeTransport(waConfig)}
 		if len(waConfig.Key) == 32 {
 			whatsappWebhook(mux, wa)
 		}
@@ -87,6 +88,9 @@ func NewHandlerWithChannels(db Readiness, log *slog.Logger, timeout time.Duratio
 		}
 		ig := &instagram.Service{Pool: identity.Pool, Config: igConfig, Chat: chat, Log: log}
 		instagramWebhook(mux, ig, identity)
+		if checkout, err := organizations.NewCheckout(identity); err == nil && checkout != nil {
+			paymentWebhook(mux, identity, organizations.Service{Pool: identity.Pool, Checkout: checkout})
+		}
 		identityRoutes(mux, identity, chat, tg, wa, ig)
 	}
 	return middleware(mux, log, timeout, maxBody)

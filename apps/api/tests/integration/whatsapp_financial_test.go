@@ -79,6 +79,7 @@ func testWhatsAppFinancial(t *testing.T, d *db.Database, admin *pgx.Conn, ctx co
 	execSQL(`INSERT INTO platform.conversations(id,organization_id,customer_id,created_by,channel,control_mode,expires_at) VALUES($1,$2,$3,$4,'whatsapp','human',now()+interval '1 day')`, conv, org.ID, customer, uid)
 	execSQL(`INSERT INTO platform.channel_principals(id,organization_id,integration_id,external_user_id,conversation_id,window_until,recipient_region) VALUES($1,$2,$3,'700',$4,now()+interval '1 hour','ZZ')`, customer, org.ID, integration, conv)
 	migrationDSN := testDSN(t, "ABA_TEST_MIGRATION_DATABASE_URL", "aba_migrator")
+	clearFixtureFactors(t, ctx, admin)
 	for from := db.SchemaVersion; from > 29; from-- {
 		if err := migrate.Run(ctx, migrationDSN, "down"); err != nil {
 			t.Fatalf("rollback %d to %d before recipient metadata guard: %v", from, from-1, err)

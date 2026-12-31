@@ -29,7 +29,7 @@ func testStage7(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Conte
 	identity := auth.New(d.Pool, config.Auth{Origin: "http://127.0.0.1:3000", SessionTTL: time.Hour, IdleTTL: time.Hour})
 	makeOwner := func(name string) catalog.Tenant {
 		uid, token := auth.UUID(), auth.Token()
-		_, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,'synthetic',$3,now())`, uid, name+"@stage7.example.test", name)
+		_, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,$4,$3,now())`, uid, name+"@stage7.example.test", name, auth.PasswordHash(roleFixturePassword))
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -45,6 +45,7 @@ func testStage7(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.Conte
 		if e != nil {
 			t.Fatal(e)
 		}
+		session, _, _ = enrollFixture(t, ctx, identity, session)
 		return catalog.Tenant{Session: session, OrganizationID: org.ID}
 	}
 	a, b := makeOwner("cost-a"), makeOwner("cost-b")

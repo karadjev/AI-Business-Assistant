@@ -60,15 +60,17 @@ func execute() error {
 	if e != nil {
 		return e
 	}
-	if agentConfig.LocalBaseURL != "" {
+	if agentConfig.LocalBaseURL != "" && !agentConfig.Commercial {
 		if e = database.RequireSynthetic(ctx); e != nil {
 			return e
 		}
 	}
-	tg := telegram.Service{Log: log, Pool: database.Pool, Config: tc, Transport: telegram.NewTransport(tc), Chat: &conversations.Service{Pool: database.Pool, Config: agentConfig, Provider: agent.NewProvider(agentConfig), Log: log}}
-	agents := agentruntime.Service{Pool: database.Pool, Key: ac.RetentionKey()}
+	chatConfig := agentConfig.ForConversations()
+	tg := telegram.Service{Log: log, Pool: database.Pool, Config: tc, Transport: telegram.NewTransport(tc), Chat: &conversations.Service{Pool: database.Pool, Config: chatConfig, Provider: agent.NewProvider(chatConfig), Log: log}}
+	agents := agentruntime.Service{Pool: database.Pool, Key: ac.RetentionKey(), Config: agentConfig}
 	if os.Getenv("CONVERSATIONAL_ORCHESTRATION_ENABLED") == "true" {
-		if (cfg.Environment != "test" && cfg.Environment != "staging") || agentConfig.Provider != "mock" || len(agents.Key) != 32 {
+		if (!(cfg.Environment == "production" && agentConfig.Commercial && agentConfig.Provider == "openai_compatible") &&
+			((cfg.Environment != "test" && cfg.Environment != "staging") || agentConfig.Provider != "mock")) || len(agents.Key) != 32 {
 			log.Error("conversational_orchestration_requires_offline_configuration")
 			return errors.New("invalid conversational orchestration configuration")
 		}
@@ -77,13 +79,13 @@ func execute() error {
 	}
 	ledger := costcontrol.Service{Pool: database.Pool, Config: agentConfig}
 	service := auth.New(database.Pool, ac)
-	log.Info("worker_started", "mode", "dev_email_and_mock_telegram")
+	log.Info("worker_started", "mode", cfg.Environment)
 	waConfig, err := config.LoadWhatsApp(os.Getenv, cfg.Environment)
 	if err != nil {
 		log.Error("whatsapp_configuration_invalid")
 		return err
 	}
-	wa := whatsapp.Service{Pool: database.Pool, Key: waConfig.Key, Chat: tg.Chat, Transport: whatsapp.WorkerTransport(waConfig.Mode, waConfig.Versions)}
+	wa := whatsapp.Service{Pool: database.Pool, Key: waConfig.Key, Chat: tg.Chat, Transport: whatsapp.RuntimeTransport(waConfig)}
 
 	igConfig, err := config.LoadInstagram(os.Getenv, cfg.Environment)
 	if err != nil {
@@ -158,13 +160,19 @@ func execute() error {
 				// The separate inference deadline must not consume the SMTP budget.
 				emailJob, finishEmail = context.WithTimeout(ctx, 8*time.Second)
 			}
-			_, e = service.DeliverOne(emailJob)
+			if !ac.EmailActionsDisabled {
+				_, e = service.DeliverOne(emailJob)
+			}
 			finishEmail()
 			cancel()
 			if e != nil && ctx.Err() == nil {
 				log.Warn("email_delivery_unavailable")
 			}
-			agentJob, stopAgent := context.WithTimeout(ctx, 7*time.Second)
+			agentTimeout := 7 * time.Second
+			if agentConfig.Commercial && agentConfig.LocalSocket != "" {
+				agentTimeout = agentConfig.Timeout + 7*time.Second
+			}
+			agentJob, stopAgent := context.WithTimeout(ctx, agentTimeout)
 			if _, err := agents.ProcessOne(agentJob); err != nil && ctx.Err() == nil {
 				log.Warn("agent_task_processing_unavailable")
 			}

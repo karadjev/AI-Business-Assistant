@@ -13,6 +13,7 @@ import (
 	af "github.com/karadjev/AI-Business-Assistant/apps/api/internal/agentfoundation"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/costcontrol"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/specialists"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/tenancy"
 )
@@ -122,6 +123,11 @@ func (s Service) ProcessOne(ctx context.Context) (bool, error) {
 }
 
 func (s Service) run(ctx context.Context, j claimed, lease string) (af.Result, error) {
+	if s.Config.Commercial {
+		if err := s.reviewTask(ctx, j, lease); err != nil {
+			return af.Result{}, err
+		}
+	}
 	conversation := j.ConversationID
 	if conversation == "" {
 		conversation = j.ID
@@ -195,6 +201,27 @@ func (s Service) run(ctx context.Context, j claimed, lease string) (af.Result, e
 	router := af.Orchestrator{Registry: registry, Configurations: a, Permissions: a, Contexts: contextSource{a}, Tasks: a, Audit: a,
 		Limits: af.Limits{MaxSteps: 2, MaxUnits: 0, MaxContextBytes: 4096, MaxResultBytes: 32768, Timeout: 5 * time.Second}}
 	return router.RunCapability(ctx, af.Task{ID: j.ID, CorrelationID: j.CorrelationID, Scope: scope}, a.permission)
+}
+
+func (s Service) reviewTask(ctx context.Context, j claimed, lease string) error {
+	if s.Config.Provider != "openai_compatible" {
+		return af.ErrDenied
+	}
+	t := catalog.Tenant{OrganizationID: j.OrganizationID, AgentTaskID: j.ID, AgentLease: lease}
+	provider := agent.NewProvider(s.Config)
+	if s.Config.LocalSocket != "" {
+		var ok bool
+		if err := s.Pool.QueryRow(ctx, "SELECT platform.agent_local_admit($1,$2,$3)", j.ID, lease, s.Config.Model).Scan(&ok); err != nil || !ok {
+			return af.ErrDenied
+		}
+	} else {
+		provider = agent.Metered{Provider: provider, Ledger: costcontrol.Service{Pool: s.Pool, Config: s.Config}, Tenant: t, ConversationID: j.ID}
+	}
+	ok, err := agent.ReviewTask(ctx, provider, j.AgentID, j.Action)
+	if err != nil || !ok {
+		return af.ErrDenied
+	}
+	return nil
 }
 
 type attempt struct {

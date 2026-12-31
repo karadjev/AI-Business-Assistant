@@ -82,8 +82,10 @@ func LoadTelegram(get func(string) string, environment string) (Telegram, error)
 		return c, errors.New("TELEGRAM_RETENTION_DAYS must be 1..30")
 	}
 	c.Retention = time.Duration(days) * 24 * time.Hour
-	if environment == "production" && c.Enabled {
-		return c, errors.New("production Telegram processing requires approved privacy policy")
+	if environment == "production" && c.Enabled && (get("ABA_RUNTIME_PROFILE") != "production" ||
+		get("ABA_TELEGRAM_PRIVACY_APPROVED") != "true" || c.Mode != "live" || c.WebhookBase == "" ||
+		c.SendingEnabled == c.KillSending) {
+		return c, errors.New("production Telegram requires approved privacy, webhook and sending controls")
 	}
 	if c.Mode == "live" && !c.Enabled {
 		return c, errors.New("live Telegram requires encryption key")

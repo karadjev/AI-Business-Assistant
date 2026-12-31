@@ -46,7 +46,7 @@ func testMultichannel(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context
 	owner := func(name string) catalog.Tenant {
 		uid := auth.UUID()
 		token, csrf := auth.Token(), auth.Token()
-		_, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,'synthetic',$3,now())`, uid, strings.ToLower(name)+"@multichannel.example.test", name)
+		_, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,$4,$3,now())`, uid, strings.ToLower(name)+"@multichannel.example.test", name, auth.PasswordHash(roleFixturePassword))
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -62,6 +62,7 @@ func testMultichannel(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context
 		if e != nil {
 			t.Fatal(e)
 		}
+		session, token, csrf = enrollFixture(t, ctx, identity, session)
 		sessionTokens[session.User.ID] = [2]string{token, csrf}
 		return catalog.Tenant{Session: session, OrganizationID: o.ID}
 	}

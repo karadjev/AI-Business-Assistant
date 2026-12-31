@@ -13,6 +13,7 @@ func teamRoutes(register func(string, string, func(http.ResponseWriter, *http.Re
 	identity *auth.Service, decode func(http.ResponseWriter, *http.Request, any) bool,
 	fail func(http.ResponseWriter, *http.Request, error)) {
 	service := organizations.Service{Pool: identity.Pool}
+	service.Checkout, _ = organizations.NewCheckout(identity)
 	for _, route := range []struct{ method, path string }{
 		{"GET", "/team"}, {"GET", "/workspace-usage"}, {"POST", "/team"}, {"GET", "/commercial"}, {"PUT", "/commercial"},
 		{"GET", "/agent-marketplace"}, {"POST", "/agent-marketplace"},

@@ -71,7 +71,7 @@ func (s *Service) Register(ctx context.Context, email, password, name string, le
 	if strings.ContainsRune(name, 0) || !PasswordValid(password) || utf8.RuneCountInString(name) < 1 || utf8.RuneCountInString(name) > 100 {
 		return Failure(422, "VALIDATION_ERROR", "Пароль: 12–128 символов; имя: 1–100 символов")
 	}
-	legal, readErr := CurrentEdition(ctx, s.Pool)
+	legal, readErr := s.RegistrationEdition(ctx)
 	if readErr != nil {
 		return readErr
 	}

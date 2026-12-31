@@ -37,7 +37,7 @@ func testCatalog(t *testing.T, database *db.Database, admin *pgx.Conn, ctx conte
 	makeFixture := func(name string) fixture {
 		uid := auth.UUID()
 		token, csrf := auth.Token(), auth.Token()
-		_, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,'not-a-login-hash',$3,now())`, uid, name+"@catalog.example.test", name)
+		_, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,$4,$3,now())`, uid, name+"@catalog.example.test", name, auth.PasswordHash(roleFixturePassword))
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -53,6 +53,7 @@ func testCatalog(t *testing.T, database *db.Database, admin *pgx.Conn, ctx conte
 		if e != nil {
 			t.Fatal(e)
 		}
+		session, token, csrf = enrollFixture(t, ctx, identity, session)
 		return fixture{catalog.Tenant{Session: session, OrganizationID: o.ID}, token, csrf}
 	}
 	a, b := makeFixture("catalog-a"), makeFixture("catalog-b")

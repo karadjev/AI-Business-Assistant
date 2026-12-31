@@ -14,6 +14,7 @@ import (
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	httpapi "github.com/karadjev/AI-Business-Assistant/apps/api/internal/http"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/db"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/logging"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/run"
@@ -49,6 +50,7 @@ func execute() error {
 		log.Error("agent_configuration_invalid")
 		return err
 	}
+	agentConfig = agentConfig.ForConversations()
 	if agentConfig.LocalBaseURL != "" {
 		if err = database.RequireSynthetic(ctx); err != nil {
 			return err
@@ -70,6 +72,10 @@ func execute() error {
 		return err
 	}
 	identity := auth.New(database.Pool, authConfig)
+	if _, err := organizations.NewCheckout(identity); err != nil {
+		log.Error("payment_configuration_invalid")
+		return err
+	}
 	handler := httpapi.NewHandlerWithChannels(database, log, cfg.RequestTimeout, cfg.MaxBodyBytes, identity,
 		agentConfig, agent.NewProvider(agentConfig), telegramConfig, whatsappConfig, instagramConfig)
 	paymentKey, err := config.LoadTestPaymentKey(os.Getenv("ABA_TEST_PAYMENT_KEY_HEX"), cfg.Environment)

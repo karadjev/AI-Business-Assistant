@@ -37,7 +37,7 @@ func (s Service) LiveOperation(ctx context.Context, t catalog.Tenant, in LiveOpe
 	if in.Operation == "verify_token" {
 		bot, e := guarded.GetMe(ctx, in.Token)
 		if e != nil {
-			return nil, auth.Failure(422, "INVALID_BOT_TOKEN", "Не удалось проверить тестового бота")
+			return nil, auth.Failure(422, "INVALID_BOT_TOKEN", "Не удалось проверить бота")
 		}
 		cipher, e := encrypt(s.Config.Key, in.Token, t.OrganizationID)
 		if e != nil {

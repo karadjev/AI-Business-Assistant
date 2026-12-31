@@ -1,0 +1,224 @@
+//go:build integration
+
+package integration
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/db"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/migrate"
+)
+
+func TestABA032Commercial(t *testing.T) {
+	if os.Getenv("ABA_TEST_COMMERCIAL32") != "1" {
+		t.Skip("requires isolated commercial runner")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	dsn := testDSN(t, "ABA_TEST_MIGRATION_DATABASE_URL", "aba_migrator")
+	admin, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer admin.Close(ctx)
+	var safe bool
+	if err = admin.QueryRow(ctx, `SELECT marker='aba-synthetic-isolated' AND NOT EXISTS(
+ SELECT 1 FROM information_schema.tables WHERE table_schema='platform' AND table_name<>'test_safety')
+ FROM platform.test_safety WHERE singleton`).Scan(&safe); err != nil || !safe {
+		t.Fatal("isolated fresh database required")
+	}
+	if err = migrate.Run(ctx, dsn, "up"); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.Open(ctx, testDSN(t, "ABA_TEST_DATABASE_URL", "aba_app"), 5, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	if err = d.Ready(ctx); err != nil {
+		t.Fatal(err)
+	}
+	activateSyntheticLegal(t, ctx, admin)
+	identity := auth.New(d.Pool, config.Auth{Origin: "https://app.example.test", EmailKey: make([]byte, 32), SessionTTL: time.Hour, IdleTTL: time.Hour, Production: true})
+	if edition, err := identity.RegistrationEdition(ctx); err != nil || edition.Version != "" {
+		t.Fatal("registration unexpectedly open", err)
+	}
+	identity.Config.RegistrationEnabled = true
+	identity.Config.RegistrationLegal.Version = "synthetic-v1"
+	if edition, err := identity.RegistrationEdition(ctx); err != nil || edition.Version != "synthetic-v1" {
+		t.Fatal("legal edition mismatch", err)
+	}
+	owner := func() (auth.Session, string) {
+		id := auth.UUID()
+		email := id + "@commercial.example.test"
+		if _, err := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at)
+   VALUES($1,$2,$3,'Commercial test',now())`, id, email, auth.PasswordHash(roleFixturePassword)); err != nil {
+			t.Fatal(err)
+		}
+		_, token, _, err := identity.Login(ctx, email, roleFixturePassword, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, err := identity.Authenticate(ctx, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		org, err := (organizations.Service{Pool: d.Pool}).Create(ctx, session, "Test commercial", "Europe/Moscow")
+		if err != nil {
+			t.Fatal(err)
+		}
+		session, _, _ = enrollFixture(t, ctx, identity, session)
+		return session, org.ID
+	}
+	session, org := owner()
+	other, foreign := owner()
+	proof := sha256.Sum256([]byte("synthetic payment proof"))
+	if _, err = admin.Exec(ctx, `INSERT INTO platform.yoo_admission(proof_hash,test_mode,legal_version,enabled)
+ VALUES(sha256($1),false,'synthetic-v1',true)`, proof[:]); err != nil {
+		t.Fatal(err)
+	}
+	issue := func(s auth.Session, org, key string) (string, error) {
+		tx, err := d.Pool.Begin(ctx)
+		if err != nil {
+			return "", err
+		}
+		defer tx.Rollback(ctx)
+		if _, err = tx.Exec(ctx, `SELECT set_config('app.session_hash',$1,true),set_config('app.organization_id',$2,true)`, hex.EncodeToString(s.Hash), org); err != nil {
+			return "", err
+		}
+		var invoice string
+		err = tx.QueryRow(ctx, `SELECT platform.yoo_issue($1,$2,$3,ARRAY['FULL_BUSINESS'],'synthetic-v1')`, proof[:], org, key).Scan(&invoice)
+		if err != nil {
+			return "", err
+		}
+		var bound bool
+		if err = tx.QueryRow(ctx, "SELECT platform.yoo_bind($1,$2,$3,$4)", proof[:], org, invoice, "pay_"+invoice).Scan(&bound); err != nil || !bound {
+			t.Fatal("binding", err)
+		}
+		return invoice, tx.Commit(ctx)
+	}
+	key := auth.UUID()
+	invoice, err := issue(session, org, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := issue(session, org, key); err != nil || again != invoice {
+		t.Fatal("idempotency", err)
+	}
+	if _, err := issue(other, org, auth.UUID()); err == nil {
+		t.Fatal("cross-tenant checkout")
+	}
+	if _, err := issue(session, foreign, auth.UUID()); err == nil {
+		t.Fatal("cross-tenant checkout")
+	}
+	if _, err := d.Pool.Exec(ctx, "SELECT * FROM platform.yoo_payments"); err == nil {
+		t.Fatal("runtime can read provider records")
+	}
+	settle := func(id, kind string, refund any, amount int64) (bool, error) {
+		var changed bool
+		err := d.Pool.QueryRow(ctx, "SELECT platform.yoo_settle($1,$2,$3,$4,$5)", proof[:], "pay_"+id, kind, refund, amount).Scan(&changed)
+		return changed, err
+	}
+	if _, err := settle(invoice, "succeeded", nil, 1); err == nil {
+		t.Fatal("wrong amount admitted")
+	}
+	if _, err := d.Pool.Exec(ctx, "SELECT platform.agent_settle_verified($1,$2,$3,'capture','RUB',1800000)", auth.UUID(), org, invoice); err == nil {
+		t.Fatal("direct settlement admitted")
+	}
+	for n := 0; n < 2; n++ {
+		changed, err := settle(invoice, "succeeded", nil, 1800000)
+		if err != nil || changed != (n == 0) {
+			t.Fatal("capture", err)
+		}
+	}
+	var model string
+	if err = admin.QueryRow(ctx, "SELECT platform.agent_access_model($1)", org).Scan(&model); err != nil || model != "full_business" {
+		t.Fatal("subscription access", err)
+	}
+	if _, err = admin.Exec(ctx, `INSERT INTO platform.commercial_ai_approval(organization_id,provider,model,legal_version,enabled,expires_at)
+ VALUES($1,'qwen_local','qwen3-1.7b-q8-0','synthetic-v1',true,now()+interval '1 hour')`, org); err != nil {
+		t.Fatal(err)
+	}
+	runtime := organizations.Service{Pool: d.Pool}
+	if _, err = runtime.Billing(ctx, session, org, nil); err != nil {
+		t.Fatal("owner billing", err)
+	}
+	t.Run("WhatsApp tenant and revocation", func(t *testing.T) {
+		id := auth.UUID()
+		if _, err := admin.Exec(ctx, `INSERT INTO platform.knowledge_entries(organization_id,id,question,question_key,answer,category,status,approved_by)
+ VALUES($1,gen_random_uuid(),'Test','test','Synthetic','test','approved',$2)`, org, session.User.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := admin.Exec(ctx, `INSERT INTO platform.wa_live_approval(organization_id,app_id,business_id,phone_id,graph_version,legal_version,evidence_reference,expires_at,enabled)
+ VALUES($1,'11','22','33','v99.0','synthetic-v1','ticket:synthetic',now()+interval '1 hour',true)`, org); err != nil {
+			t.Fatal(err)
+		}
+		tx, err := d.Pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback(ctx)
+		if _, err = tx.Exec(ctx, `SELECT set_config('app.session_hash',$1,true),set_config('app.organization_id',$2,true)`, hex.EncodeToString(session.Hash), org); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(ctx, `SELECT platform.wa_connect_live($1,$2,'11','22','33','v99.0',$3,sha256($4),86400,7)`, id, org, make([]byte, 32), proof[:]); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = d.Pool.Exec(ctx, `SELECT platform.channel_ingress($1,$2,jsonb_build_array(jsonb_build_object(
+ 'organization_id',$3::uuid,'integration_id',$1::uuid,'channel_type','whatsapp','external_user_id','123','direction','inbound',
+ 'external_message_id','synthetic','message_type','text','provider_timestamp',now(),'correlation_id',gen_random_uuid())))`, id, proof[:], org); err != nil {
+			t.Fatal(err)
+		}
+		claim := func() string {
+			var result string
+			if err := d.Pool.QueryRow(ctx, `SELECT coalesce(platform.channel_claim($1,$2,$3,$4)->>'conversation_id','')`, proof[:], auth.UUID(), auth.UUID(), auth.UUID()).Scan(&result); err != nil {
+				t.Fatal(err)
+			}
+			return result
+		}
+		if _, err = admin.Exec(ctx, `UPDATE platform.wa_live_approval SET enabled=false WHERE organization_id=$1`, org); err != nil || claim() != "" {
+			t.Fatal("revocation", err)
+		}
+		if _, err = admin.Exec(ctx, `UPDATE platform.wa_live_approval SET enabled=true WHERE organization_id=$1`, org); err != nil {
+			t.Fatal(err)
+		}
+		var synthetic bool
+		if err = admin.QueryRow(ctx, "SELECT is_test FROM platform.conversations WHERE id=$1 AND organization_id=$2", claim(), org).Scan(&synthetic); err != nil || synthetic {
+			t.Fatal("live conversation", err)
+		}
+	})
+	for n := 0; n < 2; n++ {
+		changed, err := settle(invoice, "refund", "refund_1", 1800000)
+		if err != nil || changed != (n == 0) {
+			t.Fatal("refund", err)
+		}
+	}
+	if _, err := settle(invoice, "refund", "refund_other", 1800000); err == nil {
+		t.Fatal("duplicate refund")
+	}
+	pending, err := issue(session, org, auth.UUID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := settle(pending, "canceled", nil, 1800000); err != nil || !changed {
+		t.Fatal("cancellation", err)
+	}
+	if _, err := settle(pending, "succeeded", nil, 1800000); err == nil {
+		t.Fatal("capture after cancellation")
+	}
+	if err = migrate.Run(ctx, dsn, "down"); err == nil {
+		t.Fatal("rollback discarded commercial approvals")
+	}
+}

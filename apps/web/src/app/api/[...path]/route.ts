@@ -96,6 +96,9 @@ async function proxy(request:Request,{params}:{params:Promise<{path:string[]}>})
  }
  try{
   const base=apiBaseURL();
+  if(process.env.ABA_RUNTIME_PROFILE==="production"&&request.method!=="GET"&&request.headers.get("origin")!==process.env.ABA_PUBLIC_ORIGIN){
+   return Response.json({error:{code:"CSRF_REJECTED",message:"Источник запроса не разрешён"}},{status:403,headers:{"Cache-Control":"no-store"}});
+  }
   const localMessage=process.env.ABA_LOCAL_LLM_TEST==="true"&&/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(base)&&
    request.method==="POST"&&/^v1\/organizations\/[0-9a-f-]{36}\/conversations\/[0-9a-f-]{36}\/messages$/.test(path);
   const response=await fetch(`${base}/api/${path}${new URL(request.url).search}`,{method:request.method,headers,body:body?Buffer.from(body):undefined,cache:"no-store",redirect:"error",signal:AbortSignal.timeout(localMessage?28000:5000)});

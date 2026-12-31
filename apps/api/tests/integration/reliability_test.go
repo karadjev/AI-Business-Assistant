@@ -170,7 +170,7 @@ func testReliability(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.
 	identity := auth.New(d.Pool, config.Auth{Origin: "http://web:3000", SessionTTL: time.Hour, IdleTTL: time.Hour})
 	owner := func() recoveryFixture {
 		uid, token, csrf := auth.UUID(), auth.Token(), auth.Token()
-		if _, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,'synthetic','Recovery',now())`, uid, uid+"@recovery.example.test"); e != nil {
+		if _, e := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,$3,'Recovery',now())`, uid, uid+"@recovery.example.test", auth.PasswordHash(roleFixturePassword)); e != nil {
 			t.Fatal(e)
 		}
 		if _, e := admin.Exec(ctx, `INSERT INTO platform.sessions(id,user_id,token_hash,csrf_hash,expires_at,idle_expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour',now()+interval '1 hour')`, auth.UUID(), uid, auth.Hash(token), auth.Hash(csrf)); e != nil {
@@ -184,6 +184,7 @@ func testReliability(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context.
 		if e != nil {
 			t.Fatal(e)
 		}
+		session, token, csrf = enrollFixture(t, ctx, identity, session)
 		return recoveryFixture{catalog.Tenant{Session: session, OrganizationID: org.ID}, token, csrf}
 	}
 	a, b := owner(), owner()

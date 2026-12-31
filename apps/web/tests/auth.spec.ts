@@ -1,3 +1,4 @@
+import {enrollBrowserOwner} from "./owner-mfa";
 import {randomUUID} from "node:crypto";
 import {payTestInvoice} from "./synthetic-payment";
 import {test,expect} from "@playwright/test";
@@ -8,7 +9,7 @@ test("регистрация, Mailpit, сессия, организации, XSS
  await page.addInitScript(()=>{(window as unknown as {__xss:number}).__xss=0;});
  const origin=process.env.SMOKE_WEB_URL!;
  expect((await request.post(origin+"/api/v1/auth/register",{headers:{Origin:origin},
-   data:{email,password,display_name:"Пользователь",legal_version:process.env.ABA_REGISTRATION_LEGAL_VERSION??""}})).status()).toBe(202);
+   data:{email,password,display_name:"Пользователь",consent_version:process.env.ABA_REGISTRATION_LEGAL_VERSION??"",legal_version:process.env.ABA_REGISTRATION_LEGAL_VERSION??""}})).status()).toBe(202);
  const mailpit=process.env.TEST_MAILPIT_URL??"http://127.0.0.1:8025";let token="";
  await expect.poll(async()=>{const r=await request.get(mailpit+"/api/v1/messages");const data=await r.json();const message=data.messages.find((m:{To:{Address:string}[]})=>m.To.some(t=>t.Address===email));if(!message)return false;const detail=await (await request.get(mailpit+"/api/v1/message/"+message.ID)).json();token=detail.Text.match(/token=([A-Za-z0-9_-]{43})/)?.[1]??"";return token.length===43;},{timeout:15000}).toBe(true);
  await page.goto(`/verify-email#token=${token}`);await expect(page.getByLabel("Код подтверждения")).toHaveValue(token);await expect(page).toHaveURL(/\/verify-email$/);await page.getByRole("button",{name:"Подтвердить email",exact:true}).click();await expect(page.getByRole("heading",{name:"Email подтверждён"})).toBeVisible();
@@ -18,8 +19,10 @@ test("регистрация, Mailpit, сессия, организации, XSS
  const headers={Origin:new URL(page.url()).origin,"X-CSRF-Token":cookies.find(c=>c.name==="aba_csrf")?.value??""};
  const normal=await page.request.post("/api/v1/organizations",{headers,data:{name:badName,timezone:"Europe/Moscow"}});
  expect(normal.status()).toBe(201);
+ await enrollBrowserOwner(page,email,password);
+ headers["X-CSRF-Token"]=(await page.context().cookies()).find(c=>c.name==="aba_csrf")?.value??"";
  await page.goto(`/dashboard?org=${(await normal.json()).id}`);await expect(page.getByRole("heading",{name:badName,exact:true})).toBeVisible();expect(await page.evaluate(()=>(window as unknown as {__xss:number}).__xss)).toBe(0);await expect(page.locator(".module-card img")).toHaveCount(0);
- await page.getByRole("navigation",{name:"Основные разделы"}).getByRole("link",{name:"Настройки",exact:true}).click();await page.getByLabel("Название организации").fill("Магазин после редактирования");await page.getByRole("button",{name:"Сохранить настройки"}).click();await expect(page.getByRole("status")).toContainText("Настройки сохранены");
+ await page.getByRole("navigation",{name:"Основные разделы"}).getByRole("link",{name:"Настройки",exact:true}).click();await page.getByLabel("Название организации").fill("Магазин после редактирования");await page.getByRole("button",{name:"Сохранить настройки"}).click();await expect(page.getByRole("status").filter({hasText:"Настройки сохранены"})).toBeVisible();
  await page.goto("/dashboard/organizations");await expect(page.getByRole("heading",{name:"Магазин после редактирования"})).toBeVisible();await page.screenshot({path:testInfo.outputPath("organizations.png"),fullPage:true});
 
  // Stage 4: real catalog through BFF, two tabs, two organizations, no fixtures in UI.
@@ -84,7 +87,7 @@ test("регистрация, Mailpit, сессия, организации, XSS
  expect(denied.control_mode).toBe("human");
  expect(denied.messages).toEqual(expect.arrayContaining([expect.objectContaining({role:"system",content:"Доступ агента поддержки не активен. Диалог передан сотруднику."})]));
  expect(denied.messages.some((m:{role:string})=>m.role==="assistant")).toBe(false);
- const issued=await page.request.post(billing,{headers,data:{action:"invoice",request_key:randomUUID(),product_codes:["CUSTOMER_SUPPORT"]}});
+ const issued=await page.request.post(billing,{headers,data:{action:"invoice",offer_version:process.env.ABA_REGISTRATION_LEGAL_VERSION,request_key:randomUUID(),product_codes:["CUSTOMER_SUPPORT"]}});
  expect(issued.ok()).toBe(true);
  const {invoices:[invoice]}=await issued.json();
  expect(invoice.status).toBe("pending");
@@ -117,6 +120,10 @@ test("регистрация, Mailpit, сессия, организации, XSS
  const ordinary=await (await page.request.get(`/api/v1/organizations/${own}/inventory`)).json();expect(ordinary.items.every((row:{quantity_reserved:number})=>row.quantity_reserved===0)).toBe(true);
 
  // Stage 6: isolated mock Telegram transport, same authenticated BFF.
+ const dpa=await page.request.post("/api/v1/auth/privacy",{headers,data:{
+   kind:"dpa",scope:sandbox,version:process.env.ABA_REGISTRATION_LEGAL_VERSION,accepted:true,
+ }});
+ expect(dpa.ok()).toBe(true);
  const botId=Date.now();
  await page.goto(`/dashboard/integrations/telegram?org=${sandbox}`);
  await expect(page.getByRole("heading",{name:"Telegram · тестовая интеграция",exact:true})).toBeVisible();

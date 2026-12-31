@@ -14,13 +14,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/tenancy"
 )
 
 type Service struct {
-	Pool *pgxpool.Pool
-	Key  []byte
+	Pool   *pgxpool.Pool
+	Key    []byte
+	Config config.Agent
 }
 
 type Request struct {
@@ -41,7 +43,7 @@ func (s Service) ownerTx(ctx context.Context, t catalog.Tenant) (pgx.Tx, error) 
 	if t.ChannelCapability != "" || t.AgentLease != "" || t.AgentTaskID != "" || len(t.Session.Hash) != sha256.Size {
 		return nil, denied()
 	}
-	tx, err := tenancy.Begin(ctx, s.Pool, t, false, true)
+	tx, err := tenancy.Begin(ctx, s.Pool, t, false, false)
 	if err != nil {
 		return nil, err
 	}

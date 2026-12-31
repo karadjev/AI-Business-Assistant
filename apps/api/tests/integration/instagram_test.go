@@ -54,7 +54,7 @@ func testInstagramDurable(t *testing.T, d *db.Database, admin *pgx.Conn, ctx con
 	shops := make([]shop, 3)
 	for i := range shops {
 		uid, token, csrf := auth.UUID(), auth.Token(), auth.Token()
-		if _, err := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,'synthetic','Instagram fixture',now())`, uid, fmt.Sprintf("instagram-stage2-%d@example.test", i)); err != nil {
+		if _, err := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,$3,'Instagram fixture',now())`, uid, fmt.Sprintf("instagram-stage2-%d@example.test", i), auth.PasswordHash(roleFixturePassword)); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := admin.Exec(ctx, `INSERT INTO platform.sessions(id,user_id,token_hash,csrf_hash,expires_at,idle_expires_at) VALUES($1,$2,$3,$4,now()+interval '1 hour',now()+interval '1 hour')`, auth.UUID(), uid, auth.Hash(token), auth.Hash(csrf)); err != nil {
@@ -68,6 +68,7 @@ func testInstagramDurable(t *testing.T, d *db.Database, admin *pgx.Conn, ctx con
 		if err != nil {
 			t.Fatal(err)
 		}
+		session, token, csrf = enrollFixture(t, ctx, identity, session)
 		shops[i] = shop{tenant: catalog.Tenant{Session: session, OrganizationID: org.ID}, token: token, csrf: csrf}
 	}
 	request := func(index int, method, path string, want int) []byte {

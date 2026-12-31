@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
@@ -83,6 +84,28 @@ func (s Service) Update(ctx context.Context, t catalog.Tenant, c Change) (Settin
 	}
 	return s.Read(ctx, t)
 }
+func (s Service) budgetTx(ctx context.Context, t catalog.Tenant) (pgx.Tx, error) {
+	if t.AgentTaskID == "" && t.AgentLease == "" {
+		if s.Config.Commercial {
+			return tenancy.BeginConversation(ctx, s.Pool, t)
+		}
+		return tenancy.Begin(ctx, s.Pool, t, true, true)
+	}
+	if !s.Config.Commercial || t.ChannelCapability != "" || len(t.Session.Hash) != 0 || t.AgentTaskID == "" || t.AgentLease == "" {
+		return nil, auth.Unavailable()
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	_, err = tx.Exec(ctx, `SELECT set_config('app.organization_id',$1,true),set_config('app.agent_task',$2,true),set_config('app.agent_lease',$3,true)`, t.OrganizationID, t.AgentTaskID, t.AgentLease)
+	if err != nil {
+		tx.Rollback(ctx)
+		return nil, err
+	}
+	return tx, nil
+}
+
 func (s Service) Reserve(ctx context.Context, t catalog.Tenant, conv string, in, out, attempts int) (string, error) {
 	if !s.Config.LiveEnabled || !s.Config.Live.Ready() {
 		return "", auth.Failure(403, "LIVE_BUDGET_BLOCKED", "Live LLM отключён или бюджет равен 0")
@@ -91,7 +114,7 @@ func (s Service) Reserve(ctx context.Context, t catalog.Tenant, conv string, in,
 	if e != nil {
 		return "", e
 	}
-	tx, e := tenancy.Begin(ctx, s.Pool, t, true, true)
+	tx, e := s.budgetTx(ctx, t)
 	if e != nil {
 		return "", e
 	}
@@ -112,7 +135,7 @@ func (s Service) Reserve(ctx context.Context, t catalog.Tenant, conv string, in,
 	return id, nil
 }
 func (s Service) Settle(ctx context.Context, t catalog.Tenant, id string, in, out int, known bool) error {
-	tx, e := tenancy.Begin(ctx, s.Pool, t, true, true)
+	tx, e := s.budgetTx(ctx, t)
 	if e != nil {
 		return e
 	}

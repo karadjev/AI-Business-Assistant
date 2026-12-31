@@ -311,8 +311,8 @@ func seedStage23Owner(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context
 			t.Fatal(err)
 		}
 	}
-	exec(`INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,'synthetic','Stage 2.3 fixture',now())`,
-		uid, uid+"@stage23.example.test")
+	exec(`INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at) VALUES($1,$2,$3,'Stage 2.3 fixture',now())`,
+		uid, uid+"@stage23.example.test", auth.PasswordHash(roleFixturePassword))
 	exec(`INSERT INTO platform.sessions(id,user_id,token_hash,csrf_hash,expires_at,idle_expires_at)
  VALUES($1,$2,$3,$4,now()+interval '1 hour',now()+interval '1 hour')`, auth.UUID(), uid, auth.Hash(owner.token), auth.Hash(owner.csrf))
 	session, err := identity.Authenticate(ctx, owner.token)
@@ -323,6 +323,7 @@ func seedStage23Owner(t *testing.T, d *db.Database, admin *pgx.Conn, ctx context
 	if err != nil {
 		t.Fatal(err)
 	}
+	session, owner.token, owner.csrf = enrollFixture(t, ctx, identity, session)
 	owner.tenant = catalog.Tenant{OrganizationID: org.ID, Session: session}
 	chat := conversations.Service{Pool: d.Pool, Provider: agent.Mock{}}
 	raw, err := chat.Create(ctx, owner.tenant)

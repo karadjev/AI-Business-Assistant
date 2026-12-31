@@ -26,7 +26,10 @@ type Organization struct {
 	IsTest          bool   `json:"is_test"`
 	CanManageOrders bool   `json:"can_manage_orders"`
 }
-type Service struct{ Pool *pgxpool.Pool }
+type Service struct {
+	Pool     *pgxpool.Pool
+	Checkout *Checkout
+}
 
 var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 

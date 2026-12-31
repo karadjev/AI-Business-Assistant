@@ -17,13 +17,27 @@ import (
 
 var secretKeys = []string{"DATABASE_URL", "MIGRATION_DATABASE_URL", "AUTH_EMAIL_KEY", "CATALOG_RETENTION_KEY", "TELEGRAM_ENCRYPTION_KEY", "WHATSAPP_ENCRYPTION_KEY"}
 
-// These images are private staging only. Admission is required at execution,
+// Admission is required at execution,
 // including when an operator starts an image without the Compose validator.
 func runtimeAdmission(part string, get func(string) string) error {
 	if part != "api" && part != "worker" {
 		return nil
 	}
-	if err := config.ValidateStaging(get); err != nil {
+	validate := config.ValidateStaging
+	if get("APP_ENV") == "production" {
+		validate = config.ValidateProduction
+		for _, key := range []string{"DATABASE_URL", "AUTH_EMAIL_KEY", "CATALOG_RETENTION_KEY"} {
+			if get(key) != "" || get(key+"_FILE") == "" {
+				return errors.New("production requires mounted database, email and retention secrets")
+			}
+		}
+		for _, key := range []string{"YOOKASSA_SECRET_KEY", "LLM_API_KEY", "TELEGRAM_ENCRYPTION_KEY", "WHATSAPP_ENCRYPTION_KEY"} {
+			if get(key) != "" {
+				return errors.New("production provider credentials must use mounted secrets")
+			}
+		}
+	}
+	if err := validate(get); err != nil {
 		return err
 	}
 	origin, err := url.Parse(get("PUBLIC_ORIGIN"))
@@ -60,7 +74,11 @@ func readSecret(path string) (string, error) {
 
 func secretEnvironment(get func(string) string, root string) (map[string]string, error) {
 	out := map[string]string{}
-	for _, key := range secretKeys {
+	keys := secretKeys
+	if get("APP_ENV") == "production" {
+		keys = append(append([]string(nil), keys...), "LLM_API_KEY", "YOOKASSA_SECRET_KEY")
+	}
+	for _, key := range keys {
 		path := get(key + "_FILE")
 		if path == "" {
 			continue

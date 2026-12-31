@@ -35,7 +35,14 @@ var digits = regexp.MustCompile(`^[0-9]{1,20}$`)
 var version = regexp.MustCompile(`^v[0-9]{1,3}\.[0-9]{1,2}$`)
 
 func (c Config) Validate() error {
-	if c.OrganizationID == "" || c.IntegrationID == "" || !digits.MatchString(c.AppID) || !digits.MatchString(c.BusinessAccountID) || !digits.MatchString(c.PhoneNumberID) || !version.MatchString(c.GraphVersion) || len(c.AppSecret) < 16 || len(c.AppSecret) > 256 || len(c.VerifyToken) < 16 || len(c.VerifyToken) > 256 || !strings.HasPrefix(c.AccessToken, "mock:") || len(c.AccessToken) > 256 || c.Window <= 0 || c.Window > 24*time.Hour || len(c.AllowedUsers) == 0 || len(c.AllowedUsers) > 100 {
+	if !strings.HasPrefix(c.AccessToken, "mock:") {
+		return channel.ErrRejected
+	}
+	return c.validateFields()
+}
+
+func (c Config) validateFields() error {
+	if c.OrganizationID == "" || c.IntegrationID == "" || !digits.MatchString(c.AppID) || !digits.MatchString(c.BusinessAccountID) || !digits.MatchString(c.PhoneNumberID) || !version.MatchString(c.GraphVersion) || len(c.AppSecret) < 16 || len(c.AppSecret) > 256 || len(c.VerifyToken) < 16 || len(c.VerifyToken) > 256 || len(c.AccessToken) > 256 || c.Window <= 0 || c.Window > 24*time.Hour || len(c.AllowedUsers) == 0 || len(c.AllowedUsers) > 100 {
 		return channel.ErrRejected
 	}
 	for u := range c.AllowedUsers {
@@ -123,7 +130,7 @@ func (a Adapter) Normalize(ctx context.Context, e channel.Envelope) ([]channel.M
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if a.Config.Validate() != nil || e.IntegrationID != a.Config.IntegrationID || !VerifySignature(a.Config.AppSecret, e.Header["X-Hub-Signature-256"], e.Body) {
+	if a.validate() != nil || e.IntegrationID != a.Config.IntegrationID || !VerifySignature(a.Config.AppSecret, e.Header["X-Hub-Signature-256"], e.Body) {
 		return nil, channel.ErrRejected
 	}
 	var w webhook
@@ -204,11 +211,15 @@ type Transport interface {
 	Send(context.Context, Config, channel.Message) (channel.SendResult, error)
 }
 
-func (a Adapter) Send(ctx context.Context, m channel.Message) (channel.SendResult, error) {
-	validation := a.Config.Validate()
+func (a Adapter) validate() error {
 	if validator, ok := a.Transport.(interface{ ValidateConfig(Config) error }); ok {
-		validation = validator.ValidateConfig(a.Config)
+		return validator.ValidateConfig(a.Config)
 	}
+	return a.Config.Validate()
+}
+
+func (a Adapter) Send(ctx context.Context, m channel.Message) (channel.SendResult, error) {
+	validation := a.validate()
 	if validation != nil || m.Channel != channel.WhatsApp || m.OrganizationID != a.Config.OrganizationID || m.IntegrationID != a.Config.IntegrationID || !a.Config.AllowedUsers[m.ExternalUserID] || m.ExternalUserID != m.ExternalChatID || m.Direction != "outbound" || len([]rune(m.Text)) < 1 || len([]rune(m.Text)) > 2000 || a.Transport == nil {
 		return channel.SendResult{}, channel.ErrRejected
 	}

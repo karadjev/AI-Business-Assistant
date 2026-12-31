@@ -13,6 +13,7 @@ import (
 
 type Agent struct {
 	Pilot                                                           *AgentPilot
+	Commercial                                                      bool
 	Live                                                            Live
 	Lexicon                                                         *ingush.Lexicon
 	Provider, Model, Key, LocalBaseURL                              string
@@ -20,6 +21,15 @@ type Agent struct {
 	LiveEnabled                                                     bool
 	Timeout, StockFreshness                                         time.Duration
 	MaxCalls, InputTokens, OutputTokens, DailyRequests, DailyTokens int
+}
+
+// Local commercial inference is restricted to leased, admitted worker tasks.
+func (c Agent) ForConversations() Agent {
+	if c.Commercial && c.LocalSocket != "" {
+		c.Provider = "disabled"
+		c.LocalSocket, c.LocalKey, c.LocalBaseURL = "", "", ""
+	}
+	return c
 }
 
 func LoadAgent(get func(string) string) (Agent, error) {
@@ -39,6 +49,13 @@ func LoadAgent(get func(string) string) (Agent, error) {
 		return c, errors.New("LLM_ENABLE_LIVE invalid")
 	}
 	c.LiveEnabled = enabled
+	c.Commercial = production && get("ABA_RUNTIME_PROFILE") == "production"
+	if c.Commercial && c.Provider == "openai_compatible" && get("ABA_LLM_APPROVED") != "true" {
+		return c, errors.New("commercial LLM processing is not approved")
+	}
+	if c.Provider == "qwen_local" {
+		return loadCommercialQwen(get, c)
+	}
 	c.LocalBaseURL = get("LLM_LOCAL_BASE_URL")
 	c.LocalSocket = get("LLM_LOCAL_SOCKET")
 	keyFile := get("LLM_LOCAL_KEY_FILE")

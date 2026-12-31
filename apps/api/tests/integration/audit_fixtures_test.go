@@ -61,6 +61,7 @@ func seedAuditRLSFixtures(t *testing.T, d *db.Database, admin *pgx.Conn, ctx con
 		INSERT INTO platform.workshop_manager_turns(organization_id,actor_id,id,body,reply,request_hint,task_id)
 		VALUES($1,$2,gen_random_uuid(),'Synthetic request','Synthetic reply',$3,$3)`, actor, request, customer, variant, report)
 
+	activateSyntheticLegal(t, ctx, admin)
 	invoice, payment := auth.UUID(), auth.UUID()
 	exec(`INSERT INTO platform.commercial_admin_grants(organization_id,user_id) VALUES($1,$2);
 		INSERT INTO platform.commercial_subscriptions(organization_id,plan_code,status,agent_billing) VALUES($1,'pilot','active',true);
@@ -68,7 +69,12 @@ func seedAuditRLSFixtures(t *testing.T, d *db.Database, admin *pgx.Conn, ctx con
 		VALUES($1,$2,'{"plan_code":"pilot","status":"active"}');
 		INSERT INTO platform.agent_invoices(id,organization_id,request_key,actor_id,amount,captured_at)
 		VALUES($3,$1,gen_random_uuid(),$2,299000,now());
-		INSERT INTO platform.agent_invoice_lines(organization_id,invoice_id,product_code,price_version,agent_id,amount,starts_at,ends_at)
+		INSERT INTO platform.yoo_payments(organization_id,invoice_id) VALUES($1,$3);
+ INSERT INTO platform.wa_live_approval(organization_id,app_id,business_id,phone_id,graph_version,legal_version,evidence_reference,expires_at)
+ VALUES($1,'1','2','3','v99.0','synthetic-v1','ticket:fixture001',now()-interval '1 hour');
+ INSERT INTO platform.commercial_ai_approval(organization_id,provider,model,legal_version,expires_at)
+ VALUES($1,'qwen_local','synthetic','synthetic-v1',now()-interval '1 hour');
+ INSERT INTO platform.agent_invoice_lines(organization_id,invoice_id,product_code,price_version,agent_id,amount,starts_at,ends_at)
 		VALUES($1,$3,'CUSTOMER_SUPPORT',1,'customer',299000,now(),now()+interval '30 days');
 		INSERT INTO platform.agent_payment_events(event_id,organization_id,invoice_id,kind,amount,currency)
 		VALUES($4,$1,$3,'capture',299000,'RUB');
@@ -169,6 +175,7 @@ func seedAuditServiceWork(t *testing.T, d *db.Database, admin *pgx.Conn, ctx con
 }
 
 func cleanupAuditRLSFixtures(t *testing.T, admin *pgx.Conn, org, report string) {
+	defer clearSyntheticLegal(t, context.Background(), admin)
 	t.Helper()
 	// The subsequent rollback rehearsal must reach the preexisting migration
 	// boundary. Only remove records from the dedicated synthetic audit tenant.
@@ -180,7 +187,8 @@ func cleanupAuditRLSFixtures(t *testing.T, admin *pgx.Conn, org, report string) 
 		DELETE FROM platform.agent_simulator_feed WHERE organization_id=$1;
 		DELETE FROM platform.agent_payment_events WHERE organization_id=$1;
 		DELETE FROM platform.agent_invoice_lines WHERE organization_id=$1;
-		DELETE FROM platform.agent_invoices WHERE organization_id=$1;
+		DELETE FROM platform.yoo_payments WHERE organization_id=$1;
+ DELETE FROM platform.agent_invoices WHERE organization_id=$1;
 		DELETE FROM platform.agent_pilot_access WHERE organization_id=$1;
 		DELETE FROM platform.commercial_audit WHERE organization_id=$1;
 		DELETE FROM platform.commercial_subscriptions WHERE organization_id=$1;

@@ -18,10 +18,11 @@ import (
 // lock. No transaction is kept open during HTTP. Simulation is a DB-constrained
 // test realm and can only be used by an explicitly offline transport.
 type FinancialAdmission struct {
-	Conn       *pgxpool.Conn
-	Proof      []byte
-	Capability string
-	Simulation bool
+	Conn                               *pgxpool.Conn
+	Proof                              []byte
+	Capability                         string
+	Simulation                         bool
+	PlatformBudget, OrganizationBudget int64
 }
 
 var _ SendAdmission = (*FinancialAdmission)(nil)
@@ -45,6 +46,14 @@ func (a *FinancialAdmission) Reserve(ctx context.Context, c Config, m channel.Me
 	}
 	act, _ := json.Marshal(actions)
 	var id *string
+	if !a.Simulation {
+		var approved bool
+		err := a.Conn.QueryRow(ctx, `SELECT platform.wa_budget_admitted($1,$2,$3,$4)`,
+			a.Proof, m.IntegrationID, a.PlatformBudget, a.OrganizationBudget).Scan(&approved)
+		if err != nil || !approved {
+			return "", &CloudError{Code: "FINANCIAL_ADMISSION_DENIED"}
+		}
+	}
 	err := a.Conn.QueryRow(ctx, `SELECT platform.wa_reserve($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`, a.Proof, a.Capability, m.CorrelationID, m.OrganizationID, m.IntegrationID, c.PhoneNumberID, c.BusinessAccountID, c.GraphVersion, m.ExternalUserID, m.Text, act, name, language, raw, a.Simulation).Scan(&id)
 	if err != nil || id == nil {
 		return "", &CloudError{Code: "FINANCIAL_ADMISSION_DENIED"}

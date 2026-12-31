@@ -28,7 +28,14 @@ func Load(get func(string) string) (Config, error) {
 	}
 	c := Config{Environment: value(get, "APP_ENV", "development"), HTTPAddr: value(get, "HTTP_ADDR", ":8080"), DatabaseURL: get("DATABASE_URL"), LogLevel: value(get, "LOG_LEVEL", "info")}
 	switch c.Environment {
-	case "development", "test", "production":
+	case "development", "test":
+	case "production":
+		if err := ValidateProduction(get); err != nil {
+			return Config{}, err
+		}
+		if err := ValidateCommercialDatabase(c.DatabaseURL, "aba_app"); err != nil {
+			return Config{}, err
+		}
 	case "staging":
 		if err := ValidateStaging(get); err != nil {
 			return Config{}, err
