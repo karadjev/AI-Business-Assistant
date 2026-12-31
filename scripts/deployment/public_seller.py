@@ -19,14 +19,19 @@ def valid_inn(value):
     return True
 
 
-def record(name, inn, email):
+def record(name, inn, email, phone=""):
     if not 2 <= len(name.split()) <= 5 or len(name) > 180 or not name[0].isalpha() or not all(
         c.isalpha() or c in " .’'-" for c in name
     ):
         raise ValueError("Invalid name")
     if not valid_inn(inn) or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email) or len(email) > 254:
         raise ValueError("Invalid INN or email")
-    return dict(fullName=name, status="self_employed", inn=inn, email=email, ownerApproved=True)
+    if phone and not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
+        raise ValueError("Invalid public business phone")
+    seller = dict(fullName=name, status="self_employed", inn=inn, email=email, ownerApproved=True)
+    if phone:
+        seller["phone"] = phone
+    return seller
 
 
 def save(directory, seller):
@@ -46,7 +51,7 @@ def main():
         raise ValueError("Interactive terminal required")
     os.umask(0o077)
     warnings.simplefilter("error", getpass.GetPassWarning)
-    prompts = ("ФИО", "ИНН", "Контактный email")
+    prompts = ("ФИО", "ИНН", "Контактный email", "Публичный рабочий телефон (+..., необязательно)")
     first = [getpass.getpass(label + " · ").strip() for label in prompts]
     second = [getpass.getpass("Повторите " + label + " · ").strip() for label in prompts]
     if first != second:

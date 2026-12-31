@@ -19,3 +19,21 @@ for (const theme of ["light", "dark"]) {
     }
   });
 }
+
+test("public pricing explains digital delivery and links to seller documents without signing in", async ({page}) => {
+  await page.goto("/pricing");
+  const service = page.getByRole("region", {name: "Как предоставляется услуга"});
+  await expect(service).toBeVisible();
+  await expect(service).toContainText("доступ предоставляется в личном кабинете");
+  await expect(service).toContainText("оплата не принимается");
+  for (const [label, href] of [
+    ["Пользовательское соглашение", "/legal/terms"],
+    ["Оферта, условия оказания услуг и возврата средств", "/legal/offer"],
+    ["Контакты и реквизиты продавца", "/legal/requisites"],
+  ]) {
+    await expect(service.getByRole("link", {name: label})).toHaveAttribute("href", href);
+  }
+  await service.getByRole("link", {name: "Контакты и реквизиты продавца"}).click();
+  await expect(page).toHaveURL(/\/legal\/requisites$/);
+  await expect(page.getByRole("heading", {name: "Реквизиты"})).toBeVisible();
+});
