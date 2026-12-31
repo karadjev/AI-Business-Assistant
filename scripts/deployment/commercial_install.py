@@ -103,6 +103,15 @@ def database():
     return service["ID"]
 
 
+def export_for_owner(path, name):
+    # Only public TLS material and ciphertext are handed to the SSH operator.
+    # Files in the untrusted inbox must be written with that user's rights.
+    with path.open("rb") as source:
+        subprocess.run(["runuser", "-u", "aba-admin", "--", "/bin/sh", "-ec",
+                        'umask 077; set -C; cat > "$1"', "sh", "/home/aba-admin/aba032/" + name],
+                       stdin=source, check=True, timeout=30)
+
+
 def backup(restore=None):
     cert = recipient()
     private_directory(BACKUPS)
@@ -138,6 +147,8 @@ def backup(restore=None):
         checksum = hashlib.file_digest(stream, "sha256").hexdigest()
     write(target.with_suffix(".sha256"), (checksum + "  " + target.name + "\n").encode())
     print("SEALED", target.name, checksum, flush=True)
+    if restore is not None:
+        export_for_owner(target, "initial.cms")
 
 
 def initial_restore(image):
@@ -226,7 +237,7 @@ def install():
     check_host()
     recipient()
     private_directory(BASE)
-    manifest = json.loads(private_file(ROOT / "manifest.json"))
+    manifest = json.loads(private_file(ROOT / "manifest.json", 1024**2))
     require(manifest["database_schema"] == 57, "schema")
     images = manifest["images"]
     for role in ("postgres", "proxy"):
@@ -244,6 +255,7 @@ def install():
     print("PASS isolated configuration", flush=True)
     invoke(COMPOSE + ["up", "-d", "--pull", "never", "--wait", "--wait-timeout", "150"], timeout=190)
     acceptance()
+    export_for_owner(CREDENTIALS / "proxy_certificate", "proxy_certificate.pem")
     initial_restore(images["postgres"])
     schedule()
     print("PASS private stack and timer; owner recovery verification pending", flush=True)

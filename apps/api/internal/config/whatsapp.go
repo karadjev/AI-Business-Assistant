@@ -29,7 +29,7 @@ func LoadWhatsApp(get func(string) string, environment string) (WhatsApp, error)
 			return c, errors.New("production WhatsApp requires an approved Cloud profile")
 		}
 	}
-	if c.Mode != "mock" && c.Mode != "live" {
+	if c.Mode != "mock" && c.Mode != "live" && !(environment == "production" && c.Mode == "disabled") {
 		return c, errors.New("invalid WhatsApp transport")
 	}
 	if v := get("WHATSAPP_SENDING_KILL_SWITCH"); v != "" && v != "true" {

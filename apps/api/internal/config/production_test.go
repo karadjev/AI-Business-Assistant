@@ -46,6 +46,17 @@ func TestProductionProfileRequiresExplicitAdmission(t *testing.T) {
 	if err := ValidateProduction(get); err != nil {
 		t.Fatal(err)
 	}
+	if wa, err := LoadWhatsApp(get, "production"); err != nil || wa.Authorized || len(wa.Key) != 0 {
+		t.Fatal("disabled WhatsApp", err)
+	}
+	for _, k := range []string{"WHATSAPP_LIVE_ENABLED", "WHATSAPP_EXTERNAL_REQUESTS_AUTHORIZED", "WHATSAPP_MONETARY_BUDGET_RUB", "WHATSAPP_ENCRYPTION_KEY"} {
+		previous := settings[k]
+		settings[k] = "1"
+		if _, err := LoadWhatsApp(get, "production"); err == nil {
+			t.Errorf("disabled WhatsApp accepted %s", k)
+		}
+		settings[k] = previous
+	}
 	for key, unsafe := range map[string]string{
 		"APP_ENV": "test", "PUBLIC_ORIGIN": "http://example.test", "LLM_PROVIDER": "mock", "WHATSAPP_TRANSPORT": "mock",
 		"TELEGRAM_TRANSPORT": "mock", "ABA_REGISTRATION_ENABLED": "true", "ABA_DISABLE_EMAIL_ACTIONS": "false",
