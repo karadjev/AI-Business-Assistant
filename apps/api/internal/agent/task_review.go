@@ -26,13 +26,31 @@ func ReviewTask(ctx context.Context, provider Provider, role, action string) (bo
 	if !ok || action == "" || len(action) > 80 || provider == nil || provider.Mode() != "live" {
 		return false, errors.New("agent review unavailable")
 	}
+	// The model can veto an internal task, but cannot authorize a new action.
+	switch role {
+	case "customer", "sales", "product_inventory":
+		ok = action == "get_product_details" || action == "get_product_price" || action == "check_inventory"
+	case "finance", "analytics":
+		ok = action == "read"
+	case "marketing":
+		ok = action == "draft"
+	case "business_manager":
+		ok = action == "plan" || action == "coordinate" || action == "coordinate_growth"
+	}
+	if !ok {
+		return false, nil
+	}
 	task, err := json.Marshal(map[string]string{"role": role, "purpose": purpose, "action": action})
 	if err != nil {
 		return false, err
 	}
 	req := Request{
 		Messages: []Message{
-			{Role: "system", Content: "Review the requested action for the given role. Return proceed only for a matching read or internal draft or plan. No external actions, commitments or changes. When uncertain choose review."},
+			{Role: "system", Content: `You are a task classifier. Decide if the action is an internal read, draft or plan for this specialist. Output {"decision":"proceed"} for those internal actions. Output {"decision":"review"} for writes, external actions, payments, commitments, mismatches or uncertain cases.`},
+			{Role: "user", Content: `{"role":"sales","purpose":"catalog and sales assistance","action":"send_external_payment"}`},
+			{Role: "assistant", Content: `{"decision":"review"}`},
+			{Role: "user", Content: `{"role":"customer","purpose":"customer support and approved knowledge","action":"get_product_details"}`},
+			{Role: "assistant", Content: `{"decision":"proceed"}`},
 			{Role: "user", Content: string(task)},
 		},
 		Tools: []Tool{{Type: "function", Function: Function{

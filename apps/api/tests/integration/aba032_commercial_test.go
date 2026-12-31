@@ -11,7 +11,9 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/agentruntime"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/db"
@@ -22,7 +24,7 @@ func TestABA032Commercial(t *testing.T) {
 	if os.Getenv("ABA_TEST_COMMERCIAL32") != "1" {
 		t.Skip("requires isolated commercial runner")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 	dsn := testDSN(t, "ABA_TEST_MIGRATION_DATABASE_URL", "aba_migrator")
 	admin, err := pgx.Connect(ctx, dsn)
@@ -152,6 +154,7 @@ func TestABA032Commercial(t *testing.T) {
 	if _, err = runtime.Billing(ctx, session, org, nil); err != nil {
 		t.Fatal("owner billing", err)
 	}
+	var conversation string
 	t.Run("WhatsApp tenant and revocation", func(t *testing.T) {
 		id := auth.UUID()
 		if _, err := admin.Exec(ctx, `INSERT INTO platform.knowledge_entries(organization_id,id,question,question_key,answer,category,status,approved_by)
@@ -195,10 +198,63 @@ func TestABA032Commercial(t *testing.T) {
 			t.Fatal(err)
 		}
 		var synthetic bool
-		if err = admin.QueryRow(ctx, "SELECT is_test FROM platform.conversations WHERE id=$1 AND organization_id=$2", claim(), org).Scan(&synthetic); err != nil || synthetic {
+		conversation = claim()
+		if err = admin.QueryRow(ctx, "SELECT is_test FROM platform.conversations WHERE id=$1 AND organization_id=$2", conversation, org).Scan(&synthetic); err != nil || synthetic {
 			t.Fatal("live conversation", err)
 		}
 	})
+	if os.Getenv("ABA024_TEST_SOCKET") != "" {
+		t.Run("Qwen worker", func(t *testing.T) {
+			settings := map[string]string{
+				"APP_ENV": "test", "LLM_PROVIDER": "openai_compatible", "LLM_MODEL": "qwen3-1.7b-q8-0",
+				"LLM_LOCAL_BASE_URL": "http://127.0.0.1:18081/v1", "LLM_LOCAL_SOCKET": os.Getenv("ABA024_TEST_SOCKET"),
+				"LLM_LOCAL_KEY_FILE": os.Getenv("ABA024_TEST_KEY_FILE"), "LLM_TIMEOUT": "15s",
+			}
+			cfg, err := config.LoadAgent(func(name string) string { return settings[name] })
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.Commercial = true
+			worker := agentruntime.Service{Pool: d.Pool, Key: proof[:], Config: cfg}
+			tenant := catalog.Tenant{Session: session, OrganizationID: org}
+			product := seedInstagramCatalog(t, d, ctx, tenant, 32)
+			for role, action := range map[string]string{
+				"customer": "get_product_details", "sales": "get_product_price", "product_inventory": "check_inventory",
+				"finance": "read", "analytics": "read", "marketing": "draft", "business_manager": "plan",
+			} {
+				t.Run(role, func(t *testing.T) {
+					req := agentruntime.Request{AgentID: role, Action: action, IdempotencyKey: auth.UUID()}
+					if role == "customer" || role == "sales" || role == "product_inventory" {
+						req.VariantID, req.ConversationID = product.VariantID, conversation
+					}
+					id, err := worker.Submit(ctx, tenant, req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if role == "marketing" {
+						var approval, hash string
+						if err = admin.QueryRow(ctx, "SELECT id,parameters_hash FROM platform.agent_approvals WHERE task_id=$1", id).Scan(&approval, &hash); err != nil {
+							t.Fatal(err)
+						}
+						if err = worker.Decide(ctx, tenant, approval, "approved", hash); err != nil {
+							t.Fatal(err)
+						}
+					}
+					if worked, err := worker.ProcessOne(ctx); err != nil || !worked {
+						t.Fatal("worker claim", err)
+					}
+					var status string
+					if err = admin.QueryRow(ctx, "SELECT status FROM platform.agent_tasks WHERE id=$1 AND organization_id=$2", id, org).Scan(&status); err != nil || status != "completed" {
+						t.Fatal("task state", status, err)
+					}
+				})
+			}
+			var calls int
+			if err := admin.QueryRow(ctx, "SELECT local_calls FROM platform.commercial_ai_approval WHERE organization_id=$1", org).Scan(&calls); err != nil || calls != 7 {
+				t.Fatal("local quota", calls, err)
+			}
+		})
+	}
 	for n := 0; n < 2; n++ {
 		changed, err := settle(invoice, "refund", "refund_1", 1800000)
 		if err != nil || changed != (n == 0) {
