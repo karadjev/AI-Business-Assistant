@@ -13,7 +13,9 @@ COPY --from=runtime /node-runtime/ /
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 WORKDIR /apps/web
 COPY --chown=10001:10001 web/ ./
-COPY artifacts.cjs /guard/artifacts.cjs
-COPY web-entrypoint.cjs /guard/web-entrypoint.cjs
+# Guard files are read by the unprivileged runtime user in the scratch image.
+# Assign ownership explicitly because release packaging may preserve mode 0600.
+COPY --chown=10001:10001 artifacts.cjs /guard/artifacts.cjs
+COPY --chown=10001:10001 web-entrypoint.cjs /guard/web-entrypoint.cjs
 USER 10001:10001
 ENTRYPOINT ["/usr/bin/node", "/guard/web-entrypoint.cjs"]

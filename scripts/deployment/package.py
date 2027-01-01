@@ -139,6 +139,10 @@ fs.cpSync('/input','/output/web',{recursive:true,filter:f=>{
             args += ['--build-arg', 'NODE_IMAGE=' + node]
         with (a.output / ('image-' + part + '.log')).open('w') as log:
             run(args + [str(context / ('go' if part == 'api' else 'web'))], env=env, stdout=log, stderr=subprocess.STDOUT)
+    web_guard = common + ['--read-only', '--user', '10001:10001', '--entrypoint', '/usr/bin/node', tags['web'],
+                          '-e', "const fs=require('node:fs');for(const p of ['/guard/artifacts.cjs','/guard/web-entrypoint.cjs']){fs.readFileSync(p);console.log('READABLE '+p)}"]
+    with (a.output / 'guard-web-runtime.log').open('w') as log:
+        run(web_guard, stdout=log, stderr=subprocess.STDOUT)
     images = {**support, **{k: image(v) for k, v in tags.items()}}
     config = a.output / 'infrastructure'
     shutil.copytree(FILES, config / 'deployment')
