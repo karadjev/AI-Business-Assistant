@@ -13,6 +13,7 @@ from offsite_backup import private_regular, sha256
 
 
 def recover(envelope, ciphertext_sha, archive_sha, certificate, key, output):
+    print("STEP verify private input files and pinned ciphertext digest", flush=True)
     if not all(re.fullmatch(r"[a-f0-9]{64}", value) for value in (ciphertext_sha, archive_sha)):
         raise ValueError("both expected SHA-256 checksums are required")
     if any(not private_regular(path) for path in (key, envelope)):
@@ -21,6 +22,9 @@ def recover(envelope, ciphertext_sha, archive_sha, certificate, key, output):
         raise ValueError("ciphertext checksum mismatch")
     if not output.parent.is_dir() or output.parent.stat().st_mode & 0o077:
         raise ValueError("private rehearsal output directory required")
+    if output.exists() or output.is_symlink():
+        raise FileExistsError("restore output already exists; refusing overwrite")
+    print("STEP decrypt in private temporary staging; key remains at caller-provided location", flush=True)
     with tempfile.TemporaryDirectory(prefix="aba-offsite-restore-", dir=output.parent) as directory:
         dump = Path(directory) / "recovered.dump"
         subprocess.run(["openssl", "cms", "-decrypt", "-binary", "-inform", "DER",
@@ -28,8 +32,11 @@ def recover(envelope, ciphertext_sha, archive_sha, certificate, key, output):
                        check=True, timeout=900, stdout=subprocess.DEVNULL)
         if not hmac.compare_digest(archive_sha, sha256(dump)):
             raise ValueError("decrypted artifact checksum mismatch")
+        print("PASS decrypted archive digest matches expected SHA-256", flush=True)
         dump.chmod(0o600)
         os.link(dump, output)
+        output.chmod(0o600)
+        print("PASS atomically published private restore artifact; database restore is a separate isolated step", flush=True)
 
 
 def main():

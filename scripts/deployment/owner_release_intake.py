@@ -173,5 +173,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, EOFError, ValueError, getpass.GetPassWarning, KeyboardInterrupt, FileExistsError):
-        sys.exit("Форма остановлена безопасно; значения и секреты не выводились.")
+    except KeyboardInterrupt:
+        sys.exit("Форма остановлена безопасно (прервано владельцем); значения не выводились.")
+    except (OSError, EOFError, ValueError, getpass.GetPassWarning) as error:
+        sys.exit(f"Форма остановлена безопасно (тип ошибки: {type(error).__name__}); значения и пути реквизитов не выводились.")
