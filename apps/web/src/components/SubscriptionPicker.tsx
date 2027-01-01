@@ -35,7 +35,7 @@ export function PendingSubscriptionLink({org,marketplace}: {org?:string;marketpl
   </section>;
 }
 
-export function SubscriptionPicker({marketplace,children,appearance}:{marketplace:Marketplace;appearance?:"public";children?:(codes:string[],total:number)=>React.ReactNode}) {
+export function SubscriptionPicker({marketplace,children,appearance,reviewMode=false}:{marketplace:Marketplace;appearance?:"public";reviewMode?:boolean;children?:(codes:string[],total:number)=>React.ReactNode}) {
   const hydrated = useSyncExternalStore(subscribe,snapshot,serverSnapshot);
   const [selected,setSelected] = useState<Selection|null>(null);
   const draft = selected ?? (hydrated ? readSelection() : null) ?? emptySelection;
@@ -92,7 +92,9 @@ export function SubscriptionPicker({marketplace,children,appearance}:{marketplac
       </div>
       {!isFull && full && individualTotal>full.monthly_price_kopecks &&
         <button type="button" className="button secondary" onClick={()=>choose({...draft,full:true})}>Выбрать полный пакет и сэкономить {money(individualTotal-full.monthly_price_kopecks)}</button>}
-      {children ? children(codes,total) : <div className="subscription-actions">
+      {children ? children(codes,total) : reviewMode ? <div className="subscription-actions">
+        <p>Эта страница открыта для проверки тарифов. Регистрация, личный кабинет и онлайн-оплата закрыты.</p>
+      </div> : <div className="subscription-actions">
         <p>Онлайн-оплата пока недоступна. Выбор сохраняется в этом браузере для продолжения в кабинете.</p>
         <Link prefetch={false} className="button primary" href="/dashboard/team#agent-subscription">Продолжить в кабинете</Link>
         <Link prefetch={false} className="button secondary" href="/register">Зарегистрироваться</Link>

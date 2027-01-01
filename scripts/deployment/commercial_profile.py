@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 PROFILE = ROOT / 'infrastructure/deployment/compose.production.yml'
 
 
-def validate(cfg):
+def validate(cfg, public_review=False):
     services = cfg['services']
     if cfg['name'] != PROJECT or set(services) != {'postgres', 'api', 'worker', 'migrate', 'web', 'proxy'}:
         raise ValueError('unexpected project or services')
@@ -40,6 +40,7 @@ def validate(cfg):
         raise ValueError('inconsistent release images')
     if services['postgres']['environment']['POSTGRES_DB'] != 'aba_commercial':
         raise ValueError('wrong database')
+    validate_public_review_scope(services, cfg.get('secrets', {}), public_review)
     origin = services['web']['environment']['ABA_PUBLIC_ORIGIN']
     url = urlsplit(origin)
     if url.scheme != 'https' or not url.hostname or origin != 'https://' + url.hostname:
@@ -58,15 +59,35 @@ def validate(cfg):
         raise ValueError('resource envelope exceeded')
 
 
+def validate_public_review_scope(services, secrets, enabled):
+    seller_secret = 'public_seller' in secrets
+    web_env = services['web']['environment']
+    if enabled:
+        if (not seller_secret or web_env.get('ABA_PUBLIC_REVIEW_MODE') != 'true' or
+                web_env.get('ABA_PUBLIC_SELLER_FILE') != '/run/secrets/public_seller' or
+                'public_seller' not in services['web'].get('secrets', [])):
+            raise ValueError('review pages require the web-only protected seller secret')
+    elif seller_secret or web_env.get('ABA_PUBLIC_REVIEW_MODE', 'false') != 'false' or web_env.get('ABA_PUBLIC_SELLER_FILE'):
+        raise ValueError('public review override was not explicitly selected')
+    for name in ('api', 'worker', 'postgres', 'migrate', 'proxy'):
+        if 'public_seller' in services[name].get('secrets', []):
+            raise ValueError('seller secret must be mounted only into web')
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--env', type=Path, required=True)
+    parser.add_argument('--public-review-override', type=Path)
     args = parser.parse_args()
     private_file(args.env)
     pin_local_docker()
-    cfg = json.loads(invoke(['docker', 'compose', '--env-file', str(args.env.absolute()),
-                             '-p', PROJECT, '-f', str(PROFILE), 'config', '--format', 'json']))
-    validate(cfg)
+    compose = ['docker', 'compose', '--env-file', str(args.env.absolute()), '-p', PROJECT,
+               '-f', str(PROFILE)]
+    if args.public_review_override:
+        private_file(args.public_review_override)
+        compose += ['-f', str(args.public_review_override.absolute())]
+    cfg = json.loads(invoke(compose + ['config', '--format', 'json']))
+    validate(cfg, public_review=bool(args.public_review_override))
     for name, secret in cfg['secrets'].items():
         if Path(secret['file']) != Path('/srv/aba-commercial/secrets') / name:
             raise ValueError('commercial secret path required')

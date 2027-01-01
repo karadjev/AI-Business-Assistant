@@ -25,4 +25,8 @@ test('unapproved, malformed and checksum-invalid records fail closed', () => {
   for (const phone of ['','phone','javascript:alert(1)','+00000000000','+1 0000000000',12345]) {
     assert.equal(parse({...valid,phone}),null);
   }
+  assert.equal(parse({...valid,publicAddress:'ул. Тестовая, 1'}).publicAddress,'ул. Тестовая, 1');
+  for (const publicAddress of ['x','x\ny','a'.repeat(401),123]) {
+    assert.equal(parse({...valid,publicAddress}),null);
+  }
 });

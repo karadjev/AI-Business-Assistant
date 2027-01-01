@@ -19,7 +19,7 @@ def valid_inn(value):
     return True
 
 
-def record(name, inn, email, phone=""):
+def record(name, inn, email, phone="", address=""):
     if not 2 <= len(name.split()) <= 5 or len(name) > 180 or not name[0].isalpha() or not all(
         c.isalpha() or c in " .’'-" for c in name
     ):
@@ -28,9 +28,13 @@ def record(name, inn, email, phone=""):
         raise ValueError("Invalid INN or email")
     if phone and not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
         raise ValueError("Invalid public business phone")
+    if not isinstance(address, str) or len(address) > 400 or any(ord(char) < 32 for char in address):
+        raise ValueError("Invalid public contact address")
     seller = dict(fullName=name, status="self_employed", inn=inn, email=email, ownerApproved=True)
     if phone:
         seller["phone"] = phone
+    if address.strip():
+        seller["publicAddress"] = address.strip()
     return seller
 
 

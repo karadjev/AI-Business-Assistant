@@ -14,7 +14,8 @@ for (const theme of ["light", "dark"]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     for (const kind of ["terms", "offer"]) {
       await page.locator('main a[href="/legal/' + kind + '"]').click();
-      await expect(page.getByText(/Черновик для юридической проверки/)).toBeVisible();
+      await expect(page.getByText(process.env.ABA_PUBLIC_REVIEW_MODE === "true" ?
+        /synthetic-review-v1/ : /Черновик для юридической проверки/)).toBeVisible();
       await page.goBack();
     }
   });

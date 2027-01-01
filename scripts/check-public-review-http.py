@@ -14,6 +14,7 @@ class Page(HTMLParser):
         self.hidden = []
         self.parts = []
         self.links = set()
+        self.canonicals = []
 
     def handle_starttag(self, tag, attrs):
         if tag in ('script', 'style', 'head', 'template'):
@@ -22,6 +23,10 @@ class Page(HTMLParser):
             href = dict(attrs).get('href')
             if href:
                 self.links.add(href)
+        if tag == 'link':
+            attrs = dict(attrs)
+            if attrs.get('rel') == 'canonical' and attrs.get('href'):
+                self.canonicals.append(attrs['href'])
 
     def handle_endtag(self, tag):
         if self.hidden and tag == self.hidden[-1]:
@@ -55,18 +60,35 @@ def closed():
     assert 'Реквизиты продавца пока не опубликованы.' in requisites.text
     for path in ('/legal/terms', '/legal/offer'):
         legal, _ = page(path)
-        assert 'Черновик для юридической проверки. Документ не действует.' in legal.text
-    print('PASS HTTP: public catalog, actual prices, delivery, linked legal drafts, unpublished seller')
+        assert 'synthetic-review-v1' in legal.text
+        assert 'Синтетический тестовый документ' in legal.text
+        assert 'Черновик для юридической проверки' not in legal.text
+    print('PASS HTTP: public catalog, prices, digital delivery, synthetic active legal docs, unpublished seller')
 
 
 def approved():
     requisites, raw = page('/legal/requisites')
-    for value in ('Тестовый Продавец', '990000000041', 'seller@example.test', '+10000000000'):
+    for value in ('Тестовый Продавец', '990000000041', 'seller@example.test', '+10000000000', 'Тестовый почтовый адрес, 1'):
         assert value in requisites.text, 'Missing approved synthetic seller detail'
     assert 'tel:+10000000000' in requisites.links
     assert 'SYNTHETIC_DO_NOT_RENDER' not in raw
     assert 'Реквизиты продавца пока не опубликованы.' not in requisites.text
-    print('PASS HTTP: approved synthetic seller, linked phone, no private field')
+    print('PASS HTTP: approved synthetic seller, linked phone/address, no private field')
+
+
+def moderation():
+    home, home_raw = page('/')
+    assert 'Регистрация и оплата закрыты' in home.text
+    assert home.canonicals == ['https://app.ai-business-store.com'], f'Unexpected home canonical: {home.canonicals}'
+    assert '/pricing' in home.links
+    assert not any(href.startswith(('/register', '/login', '/dashboard', '/api/', '/features', '/solutions', '/resources')) for href in home.links)
+    pricing, pricing_raw = page('/pricing')
+    assert pricing.canonicals == ['https://app.ai-business-store.com/pricing'], f'Unexpected pricing canonical: {pricing.canonicals}'
+    assert 'Эта страница открыта для проверки тарифов. Регистрация, личный кабинет и онлайн-оплата закрыты.' in pricing.text
+    assert not any(href.startswith(('/register', '/dashboard')) for href in pricing.links)
+    for path in ('/legal/terms', '/legal/offer', '/legal/requisites'):
+        assert path in pricing.links
+    print('PASS HTTP: moderation mode has prices/legal links and no account, registration or checkout links')
 
 
 if __name__ == '__main__':
@@ -74,5 +96,7 @@ if __name__ == '__main__':
         closed()
     elif sys.argv[1:] == ['approved']:
         approved()
+    elif sys.argv[1:] == ['moderation']:
+        moderation()
     else:
         raise SystemExit('Specify closed or approved')

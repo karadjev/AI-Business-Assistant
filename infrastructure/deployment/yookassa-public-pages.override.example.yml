@@ -1,0 +1,13 @@
+# Apply only after legal review and a separate Owner GO for public moderation pages.
+# No API, worker, database, registration or payment setting is changed here.
+services:
+  web:
+    environment:
+      ABA_PUBLIC_REVIEW_MODE: "true"
+      ABA_PUBLIC_SELLER_FILE: /run/secrets/public_seller
+    secrets:
+      - public_seller
+
+secrets:
+  public_seller:
+    file: ${ABA_COMMERCIAL_SECRETS_DIR:?Set the root-only commercial secret directory}/public_seller

@@ -109,6 +109,8 @@ def check_secrets(cfg, local_qa, *, commercial=False):
                     'db_key':70, 'proxy_key':101}
     if commercial:
         del private_keys['telegram_key'], private_keys['whatsapp_key']
+        if 'public_seller' in cfg.get('secrets', {}):
+            private_keys['public_seller'] = 10001
     expected = set(private_keys) | {'db_ca','db_certificate','proxy_certificate'}
     if set(cfg.get('secrets', {})) != expected:
         raise ValueError('unexpected or missing secret definitions')
@@ -122,6 +124,15 @@ def check_secrets(cfg, local_qa, *, commercial=False):
             values[name] = private_file(path)
             if not local_qa and s.st_uid != private_keys[name]:
                 raise ValueError('secret owner does not match container UID')
+            if name == 'public_seller':
+                try:
+                    from public_seller import record
+                    seller = json.loads(values[name])
+                    expected = record(seller['fullName'], seller['inn'], seller['email'], seller.get('phone', ''), seller.get('publicAddress', ''))
+                except (KeyError, TypeError, ValueError, json.JSONDecodeError) as error:
+                    raise ValueError('public seller record invalid') from error
+                if seller != expected:
+                    raise ValueError('public seller record contains unsupported fields')
     for name in ('admin_password','app_password','migrator_password'):
         if not re.fullmatch(rb'[0-9a-f]{48}\n?', values[name]):
             raise ValueError('database passwords require independent random hex values')

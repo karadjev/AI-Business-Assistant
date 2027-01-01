@@ -50,7 +50,9 @@ test("public pricing: selection, native controls, saved draft, responsive summar
     await page.setViewportSize({width,height:900});
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
-  await expect(page.getByText(/Онлайн-оплата пока недоступна/)).toBeVisible();
+  await expect(page.getByText(process.env.ABA_PUBLIC_REVIEW_MODE === "true" ?
+    "Эта страница открыта для проверки тарифов. Регистрация, личный кабинет и онлайн-оплата закрыты." :
+    /Онлайн-оплата пока недоступна/)).toBeVisible();
 });
 
 test("mobile price summary leaves the first choice accessible",async({page})=>{

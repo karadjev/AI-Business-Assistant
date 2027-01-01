@@ -16,6 +16,7 @@ export default async function Requisites() {
       <dt>ИНН</dt><dd>{seller.inn}</dd>
       <dt>Электронная почта</dt><dd>{seller.email}</dd>
       {seller.phone && <><dt>Контактный телефон</dt><dd><a href={`tel:${seller.phone}`}>{seller.phone}</a></dd></>}
+      {seller.publicAddress && <><dt>Почтовый адрес</dt><dd>{seller.publicAddress}</dd></>}
     </dl> : <p>Реквизиты продавца пока не опубликованы.</p>}
     <p>Онлайн-оплата временно недоступна.</p>
     <nav aria-label="Тарифы и условия">
