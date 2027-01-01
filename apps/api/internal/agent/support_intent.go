@@ -75,3 +75,29 @@ func contradictsSupportTopic(text, question string) bool {
 	return timeTopic.MatchString(text) && addressTopic.MatchString(question) ||
 		addressTopic.MatchString(text) && scheduleFAQ.MatchString(question)
 }
+
+// ScopedFAQRelevant permits reviewed static information in the closed chat.
+// Price, stock and order state need a current catalog or order operation.
+func ScopedFAQRelevant(text, question, answer string) bool {
+	text, question = supportText(text), supportText(question)
+	if blockedFAQRequest.MatchString(text) || blockedFAQRequest.MatchString(question) || qualifiedFAQRequest.MatchString(text) ||
+		blockedFAQAnswer.MatchString(supportText(answer)) || contradictsSupportTopic(text, question) {
+		return false
+	}
+	switch {
+	case (pickupAddress.MatchString(text) || pickupFollowup.MatchString(text)) && pickupQuestion.MatchString(question):
+		return pickupQuestion.MatchString(supportText(answer)) && !timeTopic.MatchString(text)
+	case scheduleQuestion.MatchString(text) && scheduleFAQ.MatchString(question):
+		return hoursEvidence.MatchString(answer)
+	}
+	return false
+}
+
+var (
+	pickupAddress       = regexp.MustCompile(`(?:адрес.*(?:забра|забир|самовывоз)|куда подъехать.*(?:заказ|забра)|где .*самовывоз|где забрать заказ|где забирать заказ|(?:адрес|где) .*пункт.*выдач)`)
+	pickupFollowup      = regexp.MustCompile(`^(?:дика денабилла )?пункт (?:самовывоза|выдачи) где (?:он|это)$`)
+	pickupQuestion      = regexp.MustCompile(`(?:пункт (?:самовывоза|выдачи)|самовывоз|забрать заказ)`)
+	qualifiedFAQRequest = regexp.MustCompile(`[0-9]|(?:другой|другом|филиал|вместо|не нужен|не нужно|не спрашиваю)`)
+	blockedFAQRequest   = regexp.MustCompile(`(?:цен[ауы]|стоимост|сколько стоит|рубл|наличи|остаток|скидк|оплат|зарезерв|заброниру|оформи|отмени|отправь|доставь|подтверди|инструкци)`)
+	blockedFAQAnswer    = regexp.MustCompile(`(?:₽|\brub\b|рубл|скидк|оплач|одобрен|зарезерв|забронир|оформлен|отменён|отменен|отправлен|подтвержд|остаток|в наличии)`)
+)

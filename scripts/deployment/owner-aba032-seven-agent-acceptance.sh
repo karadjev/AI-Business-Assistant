@@ -3,7 +3,9 @@
 set -Eeuo pipefail
 umask 077
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
-[[ $EUID == 0 && $# == 2 && $2 =~ ^[a-f0-9]{64}$ ]]
+[[ $EUID == 0 && ( $# == 2 || $# == 3 ) && $2 =~ ^[a-f0-9]{64}$ ]]
+candidate=${3:-}
+[[ -z "$candidate" || "$candidate" =~ ^sha256:[a-f0-9]{64}$ ]]
 BASE=/srv/aba-commercial
 DOCKER=(/usr/bin/env -i PATH="$PATH" /usr/bin/docker --host unix:///var/run/docker.sock)
 ROOT=$(mktemp -d /var/tmp/aba032-accept.XXXXXXXX)
@@ -39,6 +41,11 @@ gid=$(getent group aba-llm | cut -d: -f3)
 if [[ $("${DOCKER[@]}" inspect --format '{{.State.Health.Status}}' aba-commercial-worker-1) != healthy ]]; then
   echo 'BLOCKED: installed worker is not healthy' >&2
   exit 1
+fi
+if [[ -n "$candidate" ]]; then
+  [[ "$worker_image" != "$candidate" ]]
+  [[ $("${DOCKER[@]}" image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}}' "$candidate") == "$candidate linux/amd64" ]]
+  worker_image=$candidate
 fi
 printf 'WORKER_IMAGE=%s\n' "$worker_image"
 # The runtime requires the DNS name postgres and database name aba_commercial.
@@ -135,7 +142,13 @@ run_scope=(--pull never --network "$net" --read-only --cap-drop ALL --security-o
   --user 10001:10001 --memory 448m --cpus .4)
 "${DOCKER[@]}" run -d "${run_scope[@]}" --name "$worker" --group-add "$gid" -v "$ROOT/worker-secrets:/run/secrets:ro" \
   --env-file "$ROOT/runtime.env" -v /run/aba-local-llm:/run/aba-commercial-llm:ro "$worker_image" worker >/dev/null
-"${DOCKER[@]}" run --rm "${run_scope[@]}" -e ABA_TEST_COMMERCIAL32=1 -e ABA032_EXTERNAL_WORKER=1 \
+test_scope=()
+if [[ -n "$candidate" ]]; then
+  install -o 10001 -g 10001 -m 0400 "$ROOT/worker-secrets/llm_commercial_key" "$ROOT/secrets/llm_commercial_key"
+  test_scope=(--group-add "$gid" --env-file "$ROOT/runtime.env" -e ABA032_CANDIDATE=1
+    -v /run/aba-local-llm:/run/aba-commercial-llm:ro)
+fi
+"${DOCKER[@]}" run --rm "${run_scope[@]}" "${test_scope[@]}" -e ABA_TEST_COMMERCIAL32=1 -e ABA032_EXTERNAL_WORKER=1 \
   -v "$ROOT/secrets:/run/secrets:ro" -v "$ROOT/acceptance:/aba-test:ro" --entrypoint /aba-test "$worker_image" \
   -test.v -test.timeout=240s -test.run '^TestABA032Commercial$'
 "${DOCKER[@]}" exec "$worker" /app/runtime-entrypoint worker-live

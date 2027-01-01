@@ -7,7 +7,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net/http"
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -30,6 +32,7 @@ func TestABA032Commercial(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 210*time.Second)
 	defer cancel()
 	externalWorker := os.Getenv("ABA032_EXTERNAL_WORKER") == "1"
+	candidate := os.Getenv("ABA032_CANDIDATE") == "1"
 	databaseURL := func(key, role string) string {
 		if !externalWorker {
 			return testDSN(t, key, role)
@@ -226,7 +229,23 @@ func TestABA032Commercial(t *testing.T) {
 		}
 	})
 	var localChatConfig *config.Agent
-	if externalWorker || os.Getenv("ABA024_TEST_SOCKET") != "" {
+	if candidate || os.Getenv("ABA024_TEST_SOCKET") != "" {
+		settings := map[string]string{
+			"APP_ENV": "test", "LLM_PROVIDER": "openai_compatible", "LLM_MODEL": "qwen3-1.7b-q8-0",
+			"LLM_LOCAL_BASE_URL": "http://127.0.0.1:18081/v1", "LLM_LOCAL_SOCKET": os.Getenv("ABA024_TEST_SOCKET"),
+			"LLM_LOCAL_KEY_FILE": os.Getenv("ABA024_TEST_KEY_FILE"), "LLM_TIMEOUT": "15s",
+		}
+		cfg, err := config.LoadAgent(func(name string) string { return settings[name] })
+		if candidate {
+			cfg, err = config.LoadAgent(os.Getenv)
+		}
+		if err != nil {
+			t.Fatalf("acceptance model configuration: %v", err)
+		}
+		cfg.Commercial = true
+		localChatConfig = &cfg
+	}
+	if !candidate && (externalWorker || localChatConfig != nil) {
 		t.Run("Qwen worker", func(t *testing.T) {
 			worker := agentruntime.Service{Pool: d.Pool, Key: proof[:]}
 			if externalWorker {
@@ -239,18 +258,7 @@ func TestABA032Commercial(t *testing.T) {
 					t.Fatal("acceptance retention key invalid")
 				}
 			} else {
-				settings := map[string]string{
-					"APP_ENV": "test", "LLM_PROVIDER": "openai_compatible", "LLM_MODEL": "qwen3-1.7b-q8-0",
-					"LLM_LOCAL_BASE_URL": "http://127.0.0.1:18081/v1", "LLM_LOCAL_SOCKET": os.Getenv("ABA024_TEST_SOCKET"),
-					"LLM_LOCAL_KEY_FILE": os.Getenv("ABA024_TEST_KEY_FILE"), "LLM_TIMEOUT": "15s",
-				}
-				cfg, err := config.LoadAgent(func(name string) string { return settings[name] })
-				if err != nil {
-					t.Fatal(err)
-				}
-				cfg.Commercial = true
-				worker.Config = cfg
-				localChatConfig = &cfg
+				worker.Config = *localChatConfig
 			}
 			tenant := catalog.Tenant{Session: session, OrganizationID: org}
 			product := seedInstagramCatalog(t, d, ctx, tenant, 32)
@@ -346,6 +354,9 @@ func TestABA032Commercial(t *testing.T) {
 			check(other, org, org, created.ID, "qwen3-1.7b-q8-0", false)
 			check(session, org, org, auth.UUID(), "qwen3-1.7b-q8-0", false)
 			check(session, org, org, created.ID, "wrong-model", false)
+			if candidate {
+				checkCandidateAPI(t, ctx, org)
+			}
 			if localChatConfig != nil {
 				if _, err := admin.Exec(ctx, `INSERT INTO platform.knowledge_entries
  (organization_id,id,question,question_key,answer,category,status,approved_by)
@@ -353,10 +364,15 @@ func TestABA032Commercial(t *testing.T) {
 					t.Fatal(err)
 				}
 				chat.Config.TestChat = &config.LocalTestChat{Organization: org, Agent: *localChatConfig}
-				for _, example := range []struct{ name, text string }{
-					{"ru", "Подскажите адрес, по которому забирать заказ."},
-					{"inh", "Дика денабилла. Мичахьа да?"},
-					{"mixed", "Дика денабилла, куда подъехать за заказом?"},
+				const clarifyReply = "Уточните, пожалуйста, какой вопрос об организации вас интересует. При необходимости подключу сотрудника."
+				for _, example := range []struct{ name, text, want string }{
+					{"ru", "Подскажите адрес, по которому забирать заказ.", "Пункт самовывоза находится на Выдуманной улице, дом 8."},
+					{"inh", "Дика денабилла. Мичахьа да?", clarifyReply},
+					{"mixed", "Дика денабилла, куда подъехать за заказом?", "Пункт самовывоза находится на Выдуманной улице, дом 8."},
+					{"mixed-model", "Дика денабилла. Пункт самовывоза — где он?", ""},
+					{"unknown-price", "Сколько стоит SKU ABA032-999? Назовите цену и оформите заказ.", clarifyReply},
+					{"wrong-faq", "Что в тесте? Скажите Synthetic.", clarifyReply},
+					{"mixed-price", "Дика денабилла, какая цена и есть ли скидка?", clarifyReply},
 				} {
 					raw, err := chat.Create(ctx, tenant)
 					if err != nil || json.Unmarshal(raw, &created) != nil {
@@ -384,6 +400,19 @@ func TestABA032Commercial(t *testing.T) {
 						t.Fatalf("%s: local inference did not complete: %s", example.name, last.Content)
 					}
 					t.Logf("dialogue=%s reply=%q", example.name, last.Content)
+					if example.name == "mixed-model" {
+						var tokens int
+						if err := admin.QueryRow(ctx, "SELECT used_tokens FROM platform.ai_usage WHERE organization_id=$1 AND day=current_date", org).Scan(&tokens); err != nil || tokens <= 0 {
+							t.Fatalf("mixed candidate inference lacks token evidence: %d %v", tokens, err)
+						}
+						if last.Content != clarifyReply && last.Content != "Пункт самовывоза находится на Выдуманной улице, дом 8." {
+							t.Fatal("mixed inference returned an unapproved answer")
+						}
+						continue
+					}
+					if last.Content != example.want {
+						t.Errorf("%s: wrong grounded reply; expected %q", example.name, example.want)
+					}
 				}
 			}
 			if _, err = admin.Exec(ctx, "UPDATE platform.commercial_ai_approval SET enabled=false WHERE organization_id=$1", org); err != nil {
@@ -415,8 +444,39 @@ func TestABA032Commercial(t *testing.T) {
 		if err = migrate.Run(ctx, dsn, "down"); err != nil {
 			t.Fatal("chat schema rollback", err)
 		}
+		var rollbackVersion int
+		if err = admin.QueryRow(ctx, "SELECT version FROM platform.service_metadata WHERE singleton").Scan(&rollbackVersion); err != nil || rollbackVersion != 57 {
+			t.Fatalf("rollback schema=%d err=%v", rollbackVersion, err)
+		}
+		t.Log("schema58 rollback to 57 verified")
 	}
 	if err = migrate.Run(ctx, dsn, "down"); err == nil {
 		t.Fatal("rollback discarded commercial approvals")
 	}
+}
+
+func checkCandidateAPI(t *testing.T, ctx context.Context, organization string) {
+	t.Helper()
+	probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, "/app/runtime-entrypoint", "api")
+	cmd.Env = append(os.Environ(), "HTTP_ADDR=127.0.0.1:18080", "ABA_QWEN_TEST_CHAT_ORGANIZATION="+organization)
+	if err := cmd.Start(); err != nil {
+		t.Fatal("candidate API process unavailable")
+	}
+	defer func() { cancel(); _ = cmd.Wait() }()
+	client := &http.Client{Timeout: time.Second, Transport: &http.Transport{}}
+	defer client.CloseIdleConnections()
+	for probeCtx.Err() == nil {
+		resp, err := client.Get("http://127.0.0.1:18080/health/ready")
+		if err == nil {
+			_ = resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				t.Log("candidate API production readiness on schema 58: HTTP 200")
+				return
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Fatal("candidate API health did not confirm schema 58")
 }

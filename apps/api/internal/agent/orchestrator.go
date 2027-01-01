@@ -126,12 +126,30 @@ func runLocalConversation(ctx context.Context, provider Provider, c config.Agent
 	if len(history) == 0 || history[len(history)-1].Role != "user" {
 		return out, nil
 	}
+	latest := history[len(history)-1].Content
+	if c.ScopedFAQOnly && blockedFAQRequest.MatchString(supportText(latest)) {
+		out.UsageKnown = true
+		return out, nil
+	}
 	questions := make([]string, 0, len(runner.ApprovedFAQ))
-	for question := range runner.ApprovedFAQ {
-		questions = append(questions, question)
+	for question, answer := range runner.ApprovedFAQ {
+		if !c.ScopedFAQOnly || ScopedFAQRelevant(latest, question, answer) {
+			questions = append(questions, question)
+		}
 	}
 	slices.Sort(questions)
-	latest := history[len(history)-1].Content
+	if c.ScopedFAQOnly {
+		out.UsageKnown = true
+		if len(questions) != 1 {
+			return out, nil
+		}
+		// A unique, explicit request for static facts can use verified evidence
+		// directly. For mixed or ambiguous wording outside these bounds, ask.
+		if pickupAddress.MatchString(supportText(latest)) || scheduleQuestion.MatchString(supportText(latest)) {
+			err := resolveLocalFAQ(ctx, c, runner, questions[0], &out)
+			return out, err
+		}
+	}
 	if question := genericScheduleFAQ(latest, questions, runner.ApprovedFAQ); question != "" {
 		err := resolveLocalFAQ(ctx, c, runner, question, &out)
 		return out, err
@@ -173,7 +191,7 @@ func runLocalConversation(ctx context.Context, provider Provider, c config.Agent
 	if err != nil {
 		return out, err
 	}
-	if decision == -1 && !quotedSupportText(latest) && !staffNegation.MatchString(supportText(latest)) {
+	if decision == -1 && !c.ScopedFAQOnly && !quotedSupportText(latest) && !staffNegation.MatchString(supportText(latest)) {
 		out.Handoff, out.Clarify, out.ToolCalls = true, false, 1
 	} else if decision > 0 && !contradictsSupportTopic(latest, questions[decision-1]) {
 		err := resolveLocalFAQ(ctx, c, runner, questions[decision-1], &out)

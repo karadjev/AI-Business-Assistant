@@ -371,6 +371,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		}
 		if testChatAdmitted {
 			s.Config = localTestChat.Agent
+			s.Config.ScopedFAQOnly = true
 			s.Provider = agent.NewProvider(s.Config)
 			language = s.Config.Lexicon.Prepare(in.Text)
 		} else {
@@ -402,7 +403,7 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 				if e = event(ctx, tx, t, id, "handoff"); e != nil {
 					return nil, e
 				}
-			} else if business.Answer != nil && !language.Uncertain && (!pilotConversation || pilotChannel != "") {
+			} else if business.Answer != nil && !s.Config.ScopedFAQOnly && !language.Uncertain && (!pilotConversation || pilotChannel != "") {
 				// An exact approved match needs no model call or token reservation.
 				reply := *business.Answer
 				if s.Provider.Mode() == "mock" {
@@ -626,7 +627,8 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		if err != nil {
 			return nil, err
 		}
-		if approved.Auto && !approved.Review && approved.Answer != nil {
+		if approved.Auto && !approved.Review && approved.Answer != nil &&
+			(!s.Config.ScopedFAQOnly || agent.ScopedFAQRelevant(in.Text, runner.KnowledgeQuery, *approved.Answer)) {
 			reply = *approved.Answer
 			outcome.Cards = nil
 		} else if s.Config.LocalBaseURL != "" {

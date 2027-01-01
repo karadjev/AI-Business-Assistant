@@ -12,6 +12,7 @@ import (
 )
 
 type Agent struct {
+	ScopedFAQOnly                                                   bool
 	TestChat                                                        *LocalTestChat
 	Pilot                                                           *AgentPilot
 	Commercial                                                      bool
