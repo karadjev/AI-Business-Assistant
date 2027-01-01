@@ -6,15 +6,18 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/agent"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/agentruntime"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/auth"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
+	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/conversations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/db"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/migrate"
@@ -24,9 +27,28 @@ func TestABA032Commercial(t *testing.T) {
 	if os.Getenv("ABA_TEST_COMMERCIAL32") != "1" {
 		t.Skip("requires isolated commercial runner")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 210*time.Second)
 	defer cancel()
-	dsn := testDSN(t, "ABA_TEST_MIGRATION_DATABASE_URL", "aba_migrator")
+	externalWorker := os.Getenv("ABA032_EXTERNAL_WORKER") == "1"
+	databaseURL := func(key, role string) string {
+		if !externalWorker {
+			return testDSN(t, key, role)
+		}
+		filename := "database_url"
+		if role == "aba_migrator" {
+			filename = "migration_url"
+		}
+		bytes, err := os.ReadFile("/run/secrets/" + filename)
+		if err != nil {
+			t.Fatalf("%s: isolated DSN file unavailable", key)
+		}
+		raw := string(bytes)
+		if config.ValidateCommercialDatabase(raw, role) != nil {
+			t.Fatalf("%s: invalid isolated runtime DSN", key)
+		}
+		return raw
+	}
+	dsn := databaseURL("ABA_TEST_MIGRATION_DATABASE_URL", "aba_migrator")
 	admin, err := pgx.Connect(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
@@ -41,7 +63,7 @@ func TestABA032Commercial(t *testing.T) {
 	if err = migrate.Run(ctx, dsn, "up"); err != nil {
 		t.Fatal(err)
 	}
-	d, err := db.Open(ctx, testDSN(t, "ABA_TEST_DATABASE_URL", "aba_app"), 5, time.Second)
+	d, err := db.Open(ctx, databaseURL("ABA_TEST_DATABASE_URL", "aba_app"), 5, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -203,19 +225,33 @@ func TestABA032Commercial(t *testing.T) {
 			t.Fatal("live conversation", err)
 		}
 	})
-	if os.Getenv("ABA024_TEST_SOCKET") != "" {
+	var localChatConfig *config.Agent
+	if externalWorker || os.Getenv("ABA024_TEST_SOCKET") != "" {
 		t.Run("Qwen worker", func(t *testing.T) {
-			settings := map[string]string{
-				"APP_ENV": "test", "LLM_PROVIDER": "openai_compatible", "LLM_MODEL": "qwen3-1.7b-q8-0",
-				"LLM_LOCAL_BASE_URL": "http://127.0.0.1:18081/v1", "LLM_LOCAL_SOCKET": os.Getenv("ABA024_TEST_SOCKET"),
-				"LLM_LOCAL_KEY_FILE": os.Getenv("ABA024_TEST_KEY_FILE"), "LLM_TIMEOUT": "15s",
+			worker := agentruntime.Service{Pool: d.Pool, Key: proof[:]}
+			if externalWorker {
+				key, err := os.ReadFile("/run/secrets/retention_key")
+				if err != nil {
+					t.Fatal("acceptance retention key unavailable")
+				}
+				worker.Key, err = hex.DecodeString(string(key))
+				if err != nil || len(worker.Key) != 32 {
+					t.Fatal("acceptance retention key invalid")
+				}
+			} else {
+				settings := map[string]string{
+					"APP_ENV": "test", "LLM_PROVIDER": "openai_compatible", "LLM_MODEL": "qwen3-1.7b-q8-0",
+					"LLM_LOCAL_BASE_URL": "http://127.0.0.1:18081/v1", "LLM_LOCAL_SOCKET": os.Getenv("ABA024_TEST_SOCKET"),
+					"LLM_LOCAL_KEY_FILE": os.Getenv("ABA024_TEST_KEY_FILE"), "LLM_TIMEOUT": "15s",
+				}
+				cfg, err := config.LoadAgent(func(name string) string { return settings[name] })
+				if err != nil {
+					t.Fatal(err)
+				}
+				cfg.Commercial = true
+				worker.Config = cfg
+				localChatConfig = &cfg
 			}
-			cfg, err := config.LoadAgent(func(name string) string { return settings[name] })
-			if err != nil {
-				t.Fatal(err)
-			}
-			cfg.Commercial = true
-			worker := agentruntime.Service{Pool: d.Pool, Key: proof[:], Config: cfg}
 			tenant := catalog.Tenant{Session: session, OrganizationID: org}
 			product := seedInstagramCatalog(t, d, ctx, tenant, 32)
 			for role, action := range map[string]string{
@@ -240,12 +276,25 @@ func TestABA032Commercial(t *testing.T) {
 							t.Fatal(err)
 						}
 					}
-					if worked, err := worker.ProcessOne(ctx); err != nil || !worked {
-						t.Fatal("worker claim", err)
+					if !externalWorker {
+						if worked, err := worker.ProcessOne(ctx); err != nil || !worked {
+							t.Fatal("worker claim", err)
+						}
 					}
-					var status string
-					if err = admin.QueryRow(ctx, "SELECT status FROM platform.agent_tasks WHERE id=$1 AND organization_id=$2", id, org).Scan(&status); err != nil || status != "completed" {
-						t.Fatal("task state", status, err)
+					waitUntil := time.Now().Add(25 * time.Second)
+					for {
+						var status, code string
+						if err := admin.QueryRow(ctx, "SELECT status,coalesce(error_code,'') FROM platform.agent_tasks WHERE id=$1 AND organization_id=$2", id, org).Scan(&status, &code); err != nil {
+							t.Fatal("task state unavailable")
+						}
+						if status == "completed" {
+							t.Logf("agent=%s action=%s status=completed", role, action)
+							break
+						}
+						if !externalWorker || status == "failed" || time.Now().After(waitUntil) {
+							t.Fatalf("agent=%s status=%s code=%s", role, status, code)
+						}
+						time.Sleep(250 * time.Millisecond)
 					}
 				})
 			}
@@ -253,6 +302,94 @@ func TestABA032Commercial(t *testing.T) {
 			if err := admin.QueryRow(ctx, "SELECT local_calls FROM platform.commercial_ai_approval WHERE organization_id=$1", org).Scan(&calls); err != nil || calls != 7 {
 				t.Fatal("local quota", calls, err)
 			}
+		})
+	}
+	if db.SchemaVersion >= 58 {
+		t.Run("tenant-scoped local chat admission", func(t *testing.T) {
+			if _, err := admin.Exec(ctx, "UPDATE platform.organizations SET is_test=true WHERE id=$1", org); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if _, err := admin.Exec(ctx, "UPDATE platform.organizations SET is_test=false WHERE id=$1", org); err != nil {
+					t.Error(err)
+				}
+			}()
+			tenant := catalog.Tenant{Session: session, OrganizationID: org}
+			chat := conversations.Service{Pool: d.Pool, Provider: agent.Denied{}}
+			raw, err := chat.Create(ctx, tenant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var created struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(raw, &created) != nil || created.ID == "" {
+				t.Fatal("missing test conversation")
+			}
+			check := func(actor auth.Session, scoped, target, conv, model string, want bool) {
+				t.Helper()
+				tx, err := d.Pool.Begin(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer tx.Rollback(ctx)
+				if _, err = tx.Exec(ctx, "SELECT set_config('app.session_hash',$1,true),set_config('app.organization_id',$2,true)", hex.EncodeToString(actor.Hash), scoped); err != nil {
+					t.Fatal(err)
+				}
+				var got bool
+				if err = tx.QueryRow(ctx, "SELECT platform.local_test_chat_allowed($1,$2,$3)", target, conv, model).Scan(&got); err != nil || got != want {
+					t.Fatalf("local chat admission got=%t want=%t err=%v", got, want, err)
+				}
+			}
+			check(session, org, org, created.ID, "qwen3-1.7b-q8-0", true)
+			check(other, foreign, org, created.ID, "qwen3-1.7b-q8-0", false)
+			check(other, org, org, created.ID, "qwen3-1.7b-q8-0", false)
+			check(session, org, org, auth.UUID(), "qwen3-1.7b-q8-0", false)
+			check(session, org, org, created.ID, "wrong-model", false)
+			if localChatConfig != nil {
+				if _, err := admin.Exec(ctx, `INSERT INTO platform.knowledge_entries
+ (organization_id,id,question,question_key,answer,category,status,approved_by)
+ VALUES($1,gen_random_uuid(),'Где пункт самовывоза?','где пункт самовывоза','Пункт самовывоза находится на Выдуманной улице, дом 8.','test','approved',$2)`, org, session.User.ID); err != nil {
+					t.Fatal(err)
+				}
+				chat.Config.TestChat = &config.LocalTestChat{Organization: org, Agent: *localChatConfig}
+				for _, example := range []struct{ name, text string }{
+					{"ru", "Подскажите адрес, по которому забирать заказ."},
+					{"inh", "Дика денабилла. Мичахьа да?"},
+					{"mixed", "Дика денабилла, куда подъехать за заказом?"},
+				} {
+					raw, err := chat.Create(ctx, tenant)
+					if err != nil || json.Unmarshal(raw, &created) != nil {
+						t.Fatal("failed to create synthetic language dialogue", err)
+					}
+					raw, err = chat.Send(ctx, tenant, created.ID, conversations.SendInput{Text: example.text, IdempotencyKey: auth.UUID()})
+					if err != nil {
+						t.Fatalf("dialogue %s: %v", example.name, err)
+					}
+					// Read only the final synthetic assistant turn, never account or provider data.
+					var body struct {
+						Messages []struct {
+							Role, Content string
+							Data          struct {
+								Local   bool `json:"local"`
+								Handoff bool `json:"handoff_notice"`
+							}
+						}
+					}
+					if json.Unmarshal(raw, &body) != nil || len(body.Messages) < 2 {
+						t.Fatalf("%s: missing synthetic assistant turn", example.name)
+					}
+					last := body.Messages[len(body.Messages)-1]
+					if last.Role != "assistant" || !last.Data.Local || last.Data.Handoff {
+						t.Fatalf("%s: local inference did not complete: %s", example.name, last.Content)
+					}
+					t.Logf("dialogue=%s reply=%q", example.name, last.Content)
+				}
+			}
+			if _, err = admin.Exec(ctx, "UPDATE platform.commercial_ai_approval SET enabled=false WHERE organization_id=$1", org); err != nil {
+				t.Fatal(err)
+			}
+			check(session, org, org, created.ID, "qwen3-1.7b-q8-0", false)
 		})
 	}
 	for n := 0; n < 2; n++ {
@@ -273,6 +410,11 @@ func TestABA032Commercial(t *testing.T) {
 	}
 	if _, err := settle(pending, "succeeded", nil, 1800000); err == nil {
 		t.Fatal("capture after cancellation")
+	}
+	if db.SchemaVersion >= 58 {
+		if err = migrate.Run(ctx, dsn, "down"); err != nil {
+			t.Fatal("chat schema rollback", err)
+		}
 	}
 	if err = migrate.Run(ctx, dsn, "down"); err == nil {
 		t.Fatal("rollback discarded commercial approvals")

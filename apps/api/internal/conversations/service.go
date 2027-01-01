@@ -361,6 +361,25 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		}
 	}
 	language := s.Config.Lexicon.Prepare(in.Text)
+	localTestChat := s.Config.TestChat
+	testChatAdmitted := false
+	if localTestChat != nil && t.ChannelCapability == "" && mode == "agent" && in.Role == "customer" &&
+		t.OrganizationID == localTestChat.Organization {
+		if e = tx.QueryRow(ctx, "SELECT platform.local_test_chat_allowed($1,$2,$3)",
+			t.OrganizationID, id, localTestChat.Agent.Model).Scan(&testChatAdmitted); e != nil {
+			return nil, tenancy.Error(e)
+		}
+		if testChatAdmitted {
+			s.Config = localTestChat.Agent
+			s.Provider = agent.NewProvider(s.Config)
+			language = s.Config.Lexicon.Prepare(in.Text)
+		} else {
+			mode = "human"
+			if e = event(ctx, tx, t, id, "handoff"); e != nil {
+				return nil, e
+			}
+		}
+	}
 	if mode == "agent" && in.Role == "customer" && language.Uncertain && s.Config.LocalBaseURL == "" {
 		mode = "human"
 		if e = event(ctx, tx, t, id, "handoff"); e != nil {
@@ -630,6 +649,12 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 			actualMode, kind = "human", "handoff"
 			reply = "Автоматические ответы приостановлены. Диалог передан сотруднику."
 			outcome.Cards = nil
+		}
+	}
+	if stillEntitled && testChatAdmitted {
+		if e = tx.QueryRow(finishCtx, "SELECT platform.local_test_chat_allowed($1,$2,$3)",
+			t.OrganizationID, id, s.Config.Model).Scan(&stillEntitled); e != nil {
+			return nil, tenancy.Error(e)
 		}
 	}
 	if !stillEntitled {

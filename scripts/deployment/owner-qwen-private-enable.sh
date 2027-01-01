@@ -29,20 +29,30 @@ fi
 exec 9>/run/lock/aba032-qwen-private-enable.lock
 flock -n 9 || { echo 'BLOCKED: another ABA-032 private operation is running.' >&2; exit 1; }
 
-echo 'STEP 1/7: verify private release and staged override'
-[[ -f "$COMPOSE_FILE" && ! -L "$COMPOSE_FILE" && -f "$PROFILE" && ! -L "$PROFILE" ]] || {
+stage_verified_override() {
+  install -o root -g root -m 0600 -- "$1" "$2" &&
+    printf '%s  %s\n' "$EXPECTED_OVERRIDE_SHA" "$2" | sha256sum --check --status
+}
+
+echo 'STEP 1/7: verify private release and protected overlay copy'
+[[ -f "$COMPOSE_FILE" && ! -L "$COMPOSE_FILE" && -f "$PROFILE" && ! -L "$PROFILE" &&
+   -d "$BASE" && ! -L "$BASE" && "$(stat -c '%u:%a' "$BASE")" == '0:700' ]] || {
   echo 'BLOCKED: private commercial release/profile is unavailable.' >&2; exit 1;
 }
 [[ -f "$SOURCE_OVERRIDE" && ! -L "$SOURCE_OVERRIDE" ]] || {
   echo 'BLOCKED: staged Qwen override is unavailable or is a symlink.' >&2; exit 1;
 }
-printf '%s  %s\n' "$EXPECTED_OVERRIDE_SHA" "$SOURCE_OVERRIDE" | sha256sum --check --status || {
-  echo 'BLOCKED: staged override SHA-256 mismatch.' >&2; exit 1;
+TMP=$(mktemp -d "$BASE/.qwen-stage.XXXXXXXX")
+readonly TMP
+cleanup_tmp() { rm -f -- "$TMP"/{overlay.yml,curl.conf,request.json,response.json}; rmdir -- "$TMP"; }
+trap cleanup_tmp EXIT
+stage_verified_override "$SOURCE_OVERRIDE" "$TMP/overlay.yml" || {
+  echo 'BLOCKED: protected override copy SHA-256 mismatch.' >&2; exit 1;
 }
 [[ "$(getent group aba-llm | cut -d: -f3)" == "$QWEN_GID" ]] || {
   echo 'BLOCKED: aba-llm group ID changed; no files or containers changed.' >&2; exit 1;
 }
-/usr/bin/python3 -IB "$RELEASE/launch.py" status || {
+/usr/bin/python3 -IB "$BASE/launch.py" status || {
   echo 'BLOCKED: existing private contour is not healthy; no files or containers changed.' >&2; exit 1;
 }
 
@@ -77,10 +87,6 @@ with open(key_path, 'rb') as f:
 print('PASS: socket, lock, and key source permissions/formats')
 PY
 
-readonly TMP=/run/aba032-qwen-smoke.$$
-install -d -o root -g root -m 0700 "$TMP"
-cleanup_tmp() { rm -rf -- "$TMP"; }
-trap cleanup_tmp EXIT
 install -o root -g root -m 0600 "$SOURCE_KEY" "$TMP/curl.conf"
 # Replace the private key file with curl's private config format without ever
 # placing its value in argv, terminal output, logs, or the release tree.
@@ -130,13 +136,13 @@ readonly BASELINE="$(docker inspect --format '{{.Name}}={{.Id}} {{.Image}}' \
 [[ -d "$BASE/secrets" && ! -L "$BASE/secrets" && "$(stat -c '%u:%a' "$BASE/secrets")" == '0:700' ]] || {
   echo 'BLOCKED: commercial secrets directory must be root-owned mode 0700.' >&2; exit 1;
 }
-if [[ -e "$OVERRIDE" ]]; then
+if [[ -e "$OVERRIDE" || -L "$OVERRIDE" ]]; then
   [[ -f "$OVERRIDE" && ! -L "$OVERRIDE" && "$(stat -c '%u:%a' "$OVERRIDE")" == '0:600' ]] &&
     printf '%s  %s\n' "$EXPECTED_OVERRIDE_SHA" "$OVERRIDE" | sha256sum --check --status || {
     echo 'BLOCKED: existing Qwen override differs; preserving it.' >&2; exit 1;
   }
 else
-  install -o root -g root -m 0600 "$SOURCE_OVERRIDE" "$OVERRIDE"
+  mv -T -- "$TMP/overlay.yml" "$OVERRIDE"
 fi
 if [[ -e "$KEY" || -L "$KEY" ]]; then
   [[ -f "$KEY" && ! -L "$KEY" ]] && cmp -s "$SOURCE_KEY" "$KEY" || {
@@ -205,7 +211,7 @@ if ! ("${QWEN_DC[@]}" up -d --no-deps --pull never --wait --wait-timeout 120 wor
 fi
 
 echo 'STEP 7/7: verify private services and schema status'
-if ! /usr/bin/python3 -IB "$RELEASE/launch.py" status; then
+if ! /usr/bin/python3 -IB "$BASE/launch.py" status; then
   rollback_worker || echo 'CRITICAL: automatic rollback could not be verified; keep public access closed.' >&2
   echo 'FAIL: private status gate failed; rollback attempted.' >&2
   exit 1

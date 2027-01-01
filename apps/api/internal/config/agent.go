@@ -12,6 +12,7 @@ import (
 )
 
 type Agent struct {
+	TestChat                                                        *LocalTestChat
 	Pilot                                                           *AgentPilot
 	Commercial                                                      bool
 	Live                                                            Live
@@ -30,6 +31,28 @@ func (c Agent) ForConversations() Agent {
 		c.LocalSocket, c.LocalKey, c.LocalBaseURL = "", "", ""
 	}
 	return c
+}
+
+// LocalTestChat is opt-in for one staff-operated synthetic tenant.
+type LocalTestChat struct {
+	Organization string
+	Agent        Agent
+}
+
+func (c Agent) ForAPIConversations(get func(string) string) (Agent, error) {
+	out := c.ForConversations()
+	org := get("ABA_QWEN_TEST_CHAT_ORGANIZATION")
+	if org == "" {
+		return out, nil
+	}
+	if !pilotOrgID.MatchString(org) || !c.Commercial || c.LocalSocket != "/run/aba-commercial-llm/model.sock" ||
+		c.Provider != "openai_compatible" || get("ABA_REGISTRATION_ENABLED") != "false" ||
+		get("ABA_YOOKASSA_ENABLED") != "false" {
+		return Agent{}, errors.New("test chat requires a closed commercial local Qwen profile and one organization")
+	}
+	c.TestChat = nil
+	out.TestChat = &LocalTestChat{Organization: org, Agent: c}
+	return out, nil
 }
 
 func LoadAgent(get func(string) string) (Agent, error) {
@@ -54,7 +77,11 @@ func LoadAgent(get func(string) string) (Agent, error) {
 		return c, errors.New("commercial LLM processing is not approved")
 	}
 	if c.Provider == "qwen_local" {
-		return loadCommercialQwen(get, c)
+		c, e = loadCommercialQwen(get, c)
+		if e != nil {
+			return c, e
+		}
+		return loadAgentLexicon(get, c)
 	}
 	c.LocalBaseURL = get("LLM_LOCAL_BASE_URL")
 	c.LocalSocket = get("LLM_LOCAL_SOCKET")
@@ -119,6 +146,15 @@ func LoadAgent(get func(string) string) (Agent, error) {
 	if e != nil || c.StockFreshness < time.Hour || c.StockFreshness > 7*24*time.Hour {
 		return c, errors.New("INVENTORY_FRESHNESS must be 1h..168h")
 	}
+	c, e = loadAgentLexicon(get, c)
+	if e != nil {
+		return c, e
+	}
+	c.Pilot, e = loadAgentPilot(get, c)
+	return c, e
+}
+
+func loadAgentLexicon(get func(string) string, c Agent) (Agent, error) {
 	if path := get("INGUSH_LEXICON_PATH"); path != "" {
 		file, err := os.Open(path)
 		if err != nil {
@@ -129,10 +165,6 @@ func LoadAgent(get func(string) string) (Agent, error) {
 		if err != nil {
 			return c, err
 		}
-	}
-	c.Pilot, e = loadAgentPilot(get, c)
-	if e != nil {
-		return c, e
 	}
 	return c, nil
 }

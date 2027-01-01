@@ -50,7 +50,11 @@ func execute() error {
 		log.Error("agent_configuration_invalid")
 		return err
 	}
-	agentConfig = agentConfig.ForConversations()
+	agentConfig, err = agentConfig.ForAPIConversations(os.Getenv)
+	if err != nil {
+		log.Error("test_chat_configuration_invalid")
+		return err
+	}
 	if agentConfig.LocalBaseURL != "" {
 		if err = database.RequireSynthetic(ctx); err != nil {
 			return err
