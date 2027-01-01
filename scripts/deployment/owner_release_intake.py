@@ -32,31 +32,54 @@ def yes_no(value):
     return value in ("yes", "no")
 
 
+def validate_field(field, raw, value=None):
+    value = value or {}
+    text = raw.strip() if isinstance(raw, str) else raw
+    if field == "seller_status_evidence_verified":
+        if text not in ("yes", "no"):
+            raise ValueError("ответьте yes или no")
+    elif field == "full_name":
+        if not isinstance(text, str) or not re.fullmatch(r"[^\W\d_][\w’' .-]{1,178}", text, re.UNICODE):
+            raise ValueError("укажите ФИО буквами; поле не должно быть пустым")
+    elif field == "inn":
+        if not isinstance(text, str) or not valid_inn(text):
+            raise ValueError("нужен корректный ИНН физлица из 12 цифр")
+    elif field in ("business_email", "privacy_email", "support_email"):
+        if not isinstance(text, str) or len(text) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", text):
+            raise ValueError("укажите email в формате name@example.ru")
+    elif field == "business_phone":
+        if text and not re.fullmatch(r"\+[1-9][0-9]{7,14}", text):
+            raise ValueError("укажите номер в международном формате + и 8–15 цифр или оставьте поле пустым")
+    elif field == "public_address_decision":
+        if text not in ("approved_address", "ask_yookassa", "not_provided"):
+            raise ValueError("допустимы approved_address, ask_yookassa или not_provided")
+    elif field == "public_contact_address":
+        decision = value.get("public_address_decision")
+        if not isinstance(text, str) or len(text) > 400 or any(ord(char) < 32 for char in text):
+            raise ValueError("адрес не должен содержать управляющие символы и быть длиннее 400 знаков")
+        if decision == "approved_address" and not text.strip():
+            raise ValueError("для approved_address укажите публичный адрес либо измените решение в поле public_address_decision")
+        if decision != "approved_address" and text.strip():
+            raise ValueError("адрес не будет опубликован: оставьте поле пустым или выберите approved_address")
+    elif field.startswith("approvals."):
+        if text not in ("yes", "no"):
+            raise ValueError("ответьте yes или no; yes означает явное подтверждение именно этого пункта")
+    else:
+        raise ValueError("неизвестное поле формы")
+    return text
+
+
 def validate(value):
     if value.get("seller_status") != "self_employed_natural_person_no_ip":
-        raise ValueError("seller_status")
-    if not isinstance(value.get("full_name"), str) or not re.fullmatch(r"[^\W\d_][\w’' .-]{1,178}", value["full_name"], re.UNICODE):
-        raise ValueError("full_name")
-    if not isinstance(value.get("inn"), str) or not valid_inn(value["inn"]):
-        raise ValueError("inn")
-    for field in ("business_email", "privacy_email", "support_email"):
-        if not isinstance(value.get(field), str) or len(value[field]) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value[field]):
-            raise ValueError(field)
-    phone = value.get("business_phone", "")
-    if phone and not re.fullmatch(r"\+[1-9][0-9]{7,14}", phone):
-        raise ValueError("business_phone")
-    if value.get("seller_status_evidence_verified") not in ("yes", "no"):
-        raise ValueError("seller_status_evidence_verified")
-    if value.get("public_address_decision") not in ("approved_address", "ask_yookassa", "not_provided"):
-        raise ValueError("public_address_decision")
-    address = value.get("public_contact_address", "")
-    if not isinstance(address, str) or len(address) > 400 or any(ord(char) < 32 for char in address):
-        raise ValueError("public_contact_address")
-    if (value["public_address_decision"] == "approved_address") != bool(address.strip()):
-        raise ValueError("public_contact_address")
+        raise ValueError("seller_status: должен быть выбран статус физлица на НПД без ИП")
+    for field in ("seller_status_evidence_verified", "full_name", "inn", "business_email", "support_email", "privacy_email", "business_phone", "public_address_decision"):
+        validate_field(field, value.get(field, ""), value)
+    validate_field("public_contact_address", value.get("public_contact_address", ""), value)
     approvals = value.get("approvals")
-    if not isinstance(approvals, dict) or set(approvals) != set(APPROVALS) or any(v not in ("yes", "no") for v in approvals.values()):
-        raise ValueError("approvals")
+    if not isinstance(approvals, dict) or set(approvals) != set(APPROVALS):
+        raise ValueError("approvals: набор полей подтверждения неполон или содержит неизвестные пункты")
+    for field in APPROVALS:
+        validate_field("approvals." + field, approvals[field], value)
     return value
 
 
@@ -139,6 +162,15 @@ def prompt(label):
     return getpass.getpass(label + " (ввод скрыт) · ").strip()
 
 
+def prompt_validated(field, label, value=None, input_fn=prompt, output=sys.stderr):
+    while True:
+        raw = input_fn(label)
+        try:
+            return validate_field(field, raw, value)
+        except ValueError as error:
+            print(f"Поле «{label}» ({field}): {error}. Повторите ввод этого поля; остальные ответы сохранены в текущем заполнении.", file=output)
+
+
 def main():
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         raise ValueError("interactive terminal required")
@@ -146,19 +178,23 @@ def main():
     warnings.simplefilter("error", getpass.GetPassWarning)
     print("ABA-032: локальная форма. Значения не отправляются на сервер; ключи/API-токены здесь не вводить.")
     print("ОГРНИП для НПД-физлица без ИП не запрашивается. Сохранение не публикует данные.")
-    value = {
-        "seller_status": "self_employed_natural_person_no_ip",
-        "seller_status_evidence_verified": prompt("Подтверждение регистрации НПД проверено локально (yes/no)"),
-        "full_name": prompt("ФИО для договора"),
-        "inn": prompt("ИНН (12 цифр)"),
-        "business_email": prompt("Рабочий email продавца"),
-        "support_email": prompt("Email поддержки"),
-        "privacy_email": prompt("Email по персональным данным"),
-        "business_phone": prompt("Публичный рабочий телефон +... (пусто, если не утверждён)"),
-        "public_address_decision": prompt("Адрес: approved_address / ask_yookassa / not_provided"),
-        "public_contact_address": prompt("Публичный почтовый/контактный адрес (вводите только если approved_address; иначе пусто)"),
-        "approvals": {item: prompt(item + " (yes/no)") for item in APPROVALS},
-    }
+    value = {"seller_status": "self_employed_natural_person_no_ip"}
+    fields = (
+        ("seller_status_evidence_verified", "Подтверждение регистрации НПД проверено локально (yes/no)"),
+        ("full_name", "ФИО для договора"),
+        ("inn", "ИНН (12 цифр)"),
+        ("business_email", "Рабочий email продавца"),
+        ("support_email", "Email поддержки"),
+        ("privacy_email", "Email по персональным данным"),
+        ("business_phone", "Публичный рабочий телефон +... (пусто, если не утверждён)"),
+        ("public_address_decision", "Адрес: approved_address / ask_yookassa / not_provided"),
+        ("public_contact_address", "Публичный почтовый/контактный адрес (только если approved_address; иначе пусто)"),
+    )
+    for field, label in fields:
+        value[field] = prompt_validated(field, label, value)
+    value["approvals"] = {}
+    for item in APPROVALS:
+        value["approvals"][item] = prompt_validated("approvals." + item, item + " (yes/no)", value)
     validate(value)
     print("Сохранить локально в закрытый файл? Введите SAVE; значение файла не будет показано.")
     if input("Подтверждение · ") != "SAVE":
@@ -176,4 +212,5 @@ if __name__ == "__main__":
     except KeyboardInterrupt:
         sys.exit("Форма остановлена безопасно (прервано владельцем); значения не выводились.")
     except (OSError, EOFError, ValueError, getpass.GetPassWarning) as error:
-        sys.exit(f"Форма остановлена безопасно (тип ошибки: {type(error).__name__}); значения и пути реквизитов не выводились.")
+        field = str(error).split(":", 1)[0] if isinstance(error, ValueError) and ":" in str(error) else "форма/сохранение"
+        sys.exit(f"Форма остановлена безопасно; поле/этап: {field}. Значения и пути реквизитов не выводились.")

@@ -1,9 +1,10 @@
 import os
+import io
 from pathlib import Path
 import tempfile
 import unittest
 
-from owner_release_intake import APPROVALS, save, validate
+from owner_release_intake import APPROVALS, prompt_validated, save, validate
 
 
 class OwnerReleaseIntakeTest(unittest.TestCase):
@@ -94,6 +95,27 @@ class OwnerReleaseIntakeTest(unittest.TestCase):
         incomplete = dict(self.value, approvals={})
         with self.assertRaises(ValueError):
             validate(incomplete)
+
+    def test_invalid_field_retries_without_losing_other_in_memory_answers(self):
+        attempts = iter(("wrong", self.value["inn"]))
+        messages = io.StringIO()
+        result = prompt_validated("inn", "ИНН (12 цифр)", self.value, lambda _: next(attempts), messages)
+        self.assertEqual(result, self.value["inn"])
+        self.assertEqual(messages.getvalue().count("Поле «"), 1)
+        self.assertIn("ИНН (12 цифр)", messages.getvalue())
+        self.assertIn("нужен корректный ИНН", messages.getvalue())
+        self.assertNotIn("wrong", messages.getvalue())
+        self.assertEqual(self.value["business_email"], "seller@example.test")
+
+    def test_cross_field_address_error_retries_only_the_address(self):
+        attempts = iter(("", "Тестовая улица, 1"))
+        messages = io.StringIO()
+        value = dict(self.value, public_address_decision="approved_address")
+        result = prompt_validated("public_contact_address", "Публичный адрес", value, lambda _: next(attempts), messages)
+        self.assertEqual(result, "Тестовая улица, 1")
+        self.assertEqual(messages.getvalue().count("Поле «"), 1)
+        self.assertIn("public_contact_address", messages.getvalue())
+        self.assertIn("public_address_decision", messages.getvalue())
 
 
 if __name__ == "__main__":
