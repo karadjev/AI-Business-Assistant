@@ -116,9 +116,13 @@ print('QWEN_SYNTHETIC_REPLY=' + ' '.join(reply.split()))
 PY
 
 echo 'STEP 4/7: snapshot non-worker containers and install only root/private files'
-for name in aba-commercial-postgres-1 aba-commercial-api-1 aba-commercial-web-1 aba-commercial-proxy-1; do
+for spec in postgres:aba-commercial-postgres-1 api:aba-commercial-api-1 web:aba-commercial-web-1 proxy:aba-commercial-proxy-1 worker:aba-commercial-worker-1; do
+  service=${spec%%:*}; name=${spec#*:}
   docker inspect --format '{{.Id}} {{.Image}}' "$name" >/dev/null || {
     echo "BLOCKED: expected private service $name is unavailable." >&2; exit 1;
+  }
+  [[ "$(docker inspect --format '{{index .Config.Labels "com.docker.compose.project"}} {{index .Config.Labels "com.docker.compose.service"}}' "$name")" == "aba-commercial $service" ]] || {
+    echo "BLOCKED: container $name is not owned by the expected Compose project/service." >&2; exit 1;
   }
 done
 readonly BASELINE="$(docker inspect --format '{{.Name}}={{.Id}} {{.Image}}' \
