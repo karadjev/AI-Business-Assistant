@@ -1,0 +1,21 @@
+# Explicit, closed-contour opt-in. The base production profile stays disabled.
+services:
+  worker:
+    environment:
+      LLM_PROVIDER: qwen_local
+      LLM_MODEL: qwen3-1.7b-q8-0
+      ABA_LLM_APPROVED: "true"
+    group_add:
+      - "${ABA_LOCAL_LLM_GID:?Set to the verified aba-llm host group ID}"
+    volumes:
+      - type: bind
+        source: /run/aba-local-llm
+        target: /run/aba-commercial-llm
+        read_only: true
+        bind:
+          propagation: rprivate
+    secrets:
+      - llm_commercial_key
+secrets:
+  llm_commercial_key:
+    file: /srv/aba-commercial/secrets/llm_commercial_key

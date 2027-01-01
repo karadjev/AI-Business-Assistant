@@ -101,7 +101,7 @@ def resource_storage(a, info):
             'storage_scope': 'QA host paths; Engine disk NOT VERIFIED' if a.local_qa else 'native Docker filesystem',
             'observed_application_usage': 'NOT MEASURED'}
 
-def check_secrets(cfg, local_qa, *, commercial=False):
+def check_secrets(cfg, local_qa, *, commercial=False, local_qwen=False):
     private_keys = {'database_url':10001, 'migration_database_url':10001,
                     'auth_email_key':10001, 'retention_key':10001,
                     'telegram_key':10001, 'whatsapp_key':10001,
@@ -111,6 +111,8 @@ def check_secrets(cfg, local_qa, *, commercial=False):
         del private_keys['telegram_key'], private_keys['whatsapp_key']
         if 'public_seller' in cfg.get('secrets', {}):
             private_keys['public_seller'] = 10001
+        if local_qwen:
+            private_keys['llm_commercial_key'] = 10001
     expected = set(private_keys) | {'db_ca','db_certificate','proxy_certificate'}
     if set(cfg.get('secrets', {})) != expected:
         raise ValueError('unexpected or missing secret definitions')
@@ -144,6 +146,8 @@ def check_secrets(cfg, local_qa, *, commercial=False):
             raise ValueError('encryption key format invalid')
     if len({bytes.fromhex(values[name].decode().strip()) for name in encryption_keys}) != len(encryption_keys):
         raise ValueError('encryption keys must differ')
+    if local_qwen and not re.fullmatch(rb'[0-9a-fA-F]{64}\n?', values['llm_commercial_key']):
+        raise ValueError('commercial Qwen key format invalid')
     for name, role in (('database_url','aba_app'),('migration_database_url','aba_migrator')):
         u = urlparse(values[name].decode().strip())
         options = parse_qs(u.query)

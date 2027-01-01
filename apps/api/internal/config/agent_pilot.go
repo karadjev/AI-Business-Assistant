@@ -45,6 +45,10 @@ func localSocketKey(socket, keyFile string) (string, error) {
 // The commercial socket is a separate mount. It never uses the pilot's
 // credentials or a user-selected endpoint.
 func loadCommercialQwen(get func(string) string, c Agent) (Agent, error) {
+	return loadCommercialQwenAt(get, c, "/run/aba-commercial-llm/model.sock", "/run/secrets/llm_commercial_key")
+}
+
+func loadCommercialQwenAt(get func(string) string, c Agent, socket, key string) (Agent, error) {
 	if !c.Commercial || get("ABA_LLM_APPROVED") != "true" || c.Model != "qwen3-1.7b-q8-0" ||
 		c.Key != "" || c.LiveEnabled || c.Live.ExternalAuthorized || !c.Live.Kill ||
 		c.Live.BaseURL != "" || len(c.Live.AllowedBases) != 0 || c.Live.PlatformMicroRUB != 0 ||
@@ -52,8 +56,6 @@ func loadCommercialQwen(get func(string) string, c Agent) (Agent, error) {
 		get("LLM_LOCAL_SOCKET") != "" || get("LLM_LOCAL_KEY_FILE") != "" || get("LLM_PILOT_ORGANIZATION") != "" {
 		return Agent{}, errors.New("commercial Qwen requires an approved local-only profile")
 	}
-	const socket = "/run/aba-commercial-llm/model.sock"
-	const key = "/run/secrets/llm_commercial_key"
 	info, err := os.Lstat(socket)
 	if err != nil || info.Mode()&os.ModeSocket == 0 || info.Mode().Perm()&0007 != 0 {
 		return Agent{}, errors.New("dedicated commercial socket required")
