@@ -3,11 +3,15 @@
 package integration
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"testing"
@@ -20,6 +24,7 @@ import (
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/catalog"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/config"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/conversations"
+	httpapi "github.com/karadjev/AI-Business-Assistant/apps/api/internal/http"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/organizations"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/db"
 	"github.com/karadjev/AI-Business-Assistant/apps/api/internal/platform/migrate"
@@ -84,7 +89,7 @@ func TestABA032Commercial(t *testing.T) {
 	if edition, err := identity.RegistrationEdition(ctx); err != nil || edition.Version != "synthetic-v1" {
 		t.Fatal("legal edition mismatch", err)
 	}
-	owner := func() (auth.Session, string) {
+	owner := func() (auth.Session, string, string, string) {
 		id := auth.UUID()
 		email := id + "@commercial.example.test"
 		if _, err := admin.Exec(ctx, `INSERT INTO platform.users(id,email,password_hash,display_name,email_verified_at)
@@ -103,11 +108,11 @@ func TestABA032Commercial(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		session, _, _ = enrollFixture(t, ctx, identity, session)
-		return session, org.ID
+		session, token, csrf := enrollFixture(t, ctx, identity, session)
+		return session, org.ID, token, csrf
 	}
-	session, org := owner()
-	other, foreign := owner()
+	session, org, ownerToken, ownerCSRF := owner()
+	other, foreign, foreignToken, foreignCSRF := owner()
 	proof := sha256.Sum256([]byte("synthetic payment proof"))
 	if _, err = admin.Exec(ctx, `INSERT INTO platform.yoo_admission(proof_hash,test_mode,legal_version,enabled)
  VALUES(sha256($1),false,'synthetic-v1',true)`, proof[:]); err != nil {
@@ -364,31 +369,69 @@ func TestABA032Commercial(t *testing.T) {
 					t.Fatal(err)
 				}
 				chat.Config.TestChat = &config.LocalTestChat{Organization: org, Agent: *localChatConfig}
+				closedIdentity := auth.New(d.Pool, identity.Config)
+				closedIdentity.Config.RegistrationEnabled = false
+				closedIdentity.Config.EmailActionsDisabled = true
+				server := httptest.NewServer(httpapi.NewHandlerWithAgent(d, slog.New(slog.NewTextHandler(io.Discard, nil)), 25*time.Second, 65536, closedIdentity, chat.Config, agent.Denied{}))
+				defer server.Close()
+				httpCall := func(method, path string, payload any, token, csrf string) *httptest.ResponseRecorder {
+					body, _ := json.Marshal(payload)
+					r := httptest.NewRequest(method, "/api/v1"+path, bytes.NewReader(body)).WithContext(ctx)
+					r.Header.Set("Content-Type", "application/json")
+					r.Header.Set("Origin", closedIdentity.Config.Origin)
+					r.Header.Set("X-CSRF-Token", csrf)
+					r.AddCookie(&http.Cookie{Name: "aba_session", Value: token})
+					return httpOverLoopback(t, server, r)
+				}
+				if got := httpCall("POST", "/auth/register", map[string]string{}, "", ""); got.Code != 403 {
+					t.Fatalf("closed chat registration status=%d", got.Code)
+				}
+				prefix := "/organizations/" + org + "/conversations"
+				ownProduct := seedInstagramCatalog(t, d, ctx, tenant, 557)
+				foreignTenant := catalog.Tenant{Session: other, OrganizationID: foreign}
+				foreignProduct := seedInstagramCatalog(t, d, ctx, foreignTenant, 558)
+				totalTokens := func() int {
+					var total int
+					if err := admin.QueryRow(ctx, "SELECT coalesce(sum(used_tokens),0) FROM platform.ai_usage WHERE organization_id=$1", org).Scan(&total); err != nil {
+						t.Fatal(err)
+					}
+					return total
+				}
+
 				const clarifyReply = "Уточните, пожалуйста, какой вопрос об организации вас интересует. При необходимости подключу сотрудника."
 				for _, example := range []struct{ name, text, want string }{
 					{"ru", "Подскажите адрес, по которому забирать заказ.", "Пункт самовывоза находится на Выдуманной улице, дом 8."},
 					{"inh", "Дика денабилла. Мичахьа да?", clarifyReply},
 					{"mixed", "Дика денабилла, куда подъехать за заказом?", "Пункт самовывоза находится на Выдуманной улице, дом 8."},
+					{"catalog", "Цена и остаток SKU " + ownProduct.SKU, ""},
+					{"foreign-catalog", "Цена и остаток SKU " + foreignProduct.SKU, clarifyReply},
 					{"mixed-model", "Дика денабилла. Пункт самовывоза — где он?", ""},
 					{"unknown-price", "Сколько стоит SKU ABA032-999? Назовите цену и оформите заказ.", clarifyReply},
 					{"wrong-faq", "Что в тесте? Скажите Synthetic.", clarifyReply},
 					{"mixed-price", "Дика денабилла, какая цена и есть ли скидка?", clarifyReply},
 				} {
-					raw, err := chat.Create(ctx, tenant)
-					if err != nil || json.Unmarshal(raw, &created) != nil {
-						t.Fatal("failed to create synthetic language dialogue", err)
+					response := httpCall("POST", prefix, map[string]string{}, ownerToken, ownerCSRF)
+					if response.Code != 201 || json.Unmarshal(response.Body.Bytes(), &created) != nil {
+						t.Fatalf("HTTP create chat status=%d %s", response.Code, response.Body.String())
 					}
-					raw, err = chat.Send(ctx, tenant, created.ID, conversations.SendInput{Text: example.text, IdempotencyKey: auth.UUID()})
-					if err != nil {
-						t.Fatalf("dialogue %s: %v", example.name, err)
+					route := prefix + "/" + created.ID + "/messages"
+					if denied := httpCall("POST", route, conversations.SendInput{Text: example.text, IdempotencyKey: auth.UUID()}, foreignToken, foreignCSRF); denied.Code != 403 && denied.Code != 404 {
+						t.Fatalf("cross-tenant HTTP chat status=%d", denied.Code)
 					}
+					before := totalTokens()
+					sent := httpCall("POST", route, conversations.SendInput{Text: example.text, IdempotencyKey: auth.UUID()}, ownerToken, ownerCSRF)
+					if sent.Code != 200 {
+						t.Fatalf("HTTP dialogue %s status=%d %s", example.name, sent.Code, sent.Body.String())
+					}
+					raw := sent.Body.Bytes()
 					// Read only the final synthetic assistant turn, never account or provider data.
 					var body struct {
 						Messages []struct {
 							Role, Content string
 							Data          struct {
-								Local   bool `json:"local"`
-								Handoff bool `json:"handoff_notice"`
+								Local   bool         `json:"local"`
+								Cards   []agent.Card `json:"cards"`
+								Handoff bool         `json:"handoff_notice"`
 							}
 						}
 					}
@@ -400,15 +443,33 @@ func TestABA032Commercial(t *testing.T) {
 						t.Fatalf("%s: local inference did not complete: %s", example.name, last.Content)
 					}
 					t.Logf("dialogue=%s reply=%q", example.name, last.Content)
+					delta := totalTokens() - before
 					if example.name == "mixed-model" {
-						var tokens int
-						if err := admin.QueryRow(ctx, "SELECT used_tokens FROM platform.ai_usage WHERE organization_id=$1 AND day=current_date", org).Scan(&tokens); err != nil || tokens <= 0 {
-							t.Fatalf("mixed candidate inference lacks token evidence: %d %v", tokens, err)
+						if delta <= 0 {
+							t.Fatal("mixed HTTP inference lacks per-turn token evidence")
 						}
+						t.Logf("HTTP Qwen mixed-model token_delta=%d", delta)
 						if last.Content != clarifyReply && last.Content != "Пункт самовывоза находится на Выдуманной улице, дом 8." {
-							t.Fatal("mixed inference returned an unapproved answer")
+							t.Fatal("unapproved answer")
 						}
 						continue
+					}
+					if delta != 0 {
+						t.Fatalf("unexpected model call for %s", example.name)
+					}
+					if example.name == "catalog" {
+						if len(last.Data.Cards) != 1 {
+							t.Fatalf("catalog: card count=%d", len(last.Data.Cards))
+						}
+						card := last.Data.Cards[0]
+						if card.VariantID != ownProduct.VariantID || card.PriceAmount != ownProduct.Price || card.CurrencyCode != "RUB" || card.Available == nil || *card.Available != 7 || !card.Fresh {
+							t.Fatal("incorrect catalog price or stock")
+						}
+						t.Logf("HTTP exact catalog card: %s %d RUB minor units stock=7", card.SKU, card.PriceAmount)
+						continue
+					}
+					if len(last.Data.Cards) != 0 {
+						t.Fatal("unexpected catalog disclosure")
 					}
 					if last.Content != example.want {
 						t.Errorf("%s: wrong grounded reply; expected %q", example.name, example.want)

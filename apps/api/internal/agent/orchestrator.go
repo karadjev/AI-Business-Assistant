@@ -119,6 +119,8 @@ func withLanguageHints(c config.Agent, content string) string {
 	return content + "\n[PaydaDosh, варианты написания и леммы] " + string(evidence)
 }
 
+var scopedCatalogRead = regexp.MustCompile(`(?i)^цена и остаток (?:по )?sku ([a-z0-9][a-z0-9._-]{0,63})[?]?$`)
+
 const localDecisionTool = "resolve_support_turn"
 
 func runLocalConversation(ctx context.Context, provider Provider, c config.Agent, history []Message, runner *Runner) (Outcome, error) {
@@ -127,6 +129,27 @@ func runLocalConversation(ctx context.Context, provider Provider, c config.Agent
 		return out, nil
 	}
 	latest := history[len(history)-1].Content
+	if c.ScopedFAQOnly {
+		if match := scopedCatalogRead.FindStringSubmatch(strings.TrimSpace(latest)); match != nil {
+			out.UsageKnown = true
+			args, _ := json.Marshal(map[string]any{"query": match[1], "limit": 3})
+			if _, err := runner.Execute(ctx, "search_products", string(args)); err != nil {
+				return out, err
+			}
+			for _, card := range runner.Cards {
+				if strings.EqualFold(card.SKU, match[1]) && card.Fresh && card.Available != nil {
+					out.Cards = append(out.Cards, card)
+				}
+			}
+			if len(out.Cards) != 1 {
+				out.Cards = nil
+				return out, nil
+			}
+			out.ToolCalls = 1
+			out.Clarify = false
+			return out, nil
+		}
+	}
 	if c.ScopedFAQOnly && blockedFAQRequest.MatchString(supportText(latest)) {
 		out.UsageKnown = true
 		return out, nil

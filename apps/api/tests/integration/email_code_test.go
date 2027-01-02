@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha1"
+	"crypto/sha256"
 	"encoding/base32"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,10 +61,12 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 	}
 	defer database.Close()
 	cfg := config.Auth{Origin: "http://127.0.0.1:3000", Secure: true, EmailKey: bytes.Repeat([]byte{25}, 32),
-		SMTPAddr: os.Getenv("TEST_SMTP_ADDR"), SessionTTL: time.Hour, IdleTTL: time.Hour,
+		SMTPAddr: os.Getenv("TEST_SMTP_ADDR"), SessionTTL: time.Hour, IdleTTL: time.Hour, VerificationTTL: time.Hour,
 		RegistrationLegal: config.RegistrationLegal{Version: "synthetic-v1", Terms: "https://example.test/terms", Privacy: "https://example.test/privacy"}}
 	service := auth.New(database.Pool, cfg)
 	handler := httpapi.NewHandler(database, slog.New(slog.NewTextHandler(io.Discard, nil)), 5*time.Second, 16384, service)
+	server := httptest.NewServer(handler)
+	defer server.Close()
 	sink := os.Getenv("TEST_MAILPIT_URL")
 	if !regexp.MustCompile(`^127\.0\.0\.1:[0-9]+$`).MatchString(cfg.SMTPAddr) ||
 		!regexp.MustCompile(`^http://127\.0\.0\.1:[0-9]+$`).MatchString(sink) {
@@ -131,9 +135,7 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 		if token != "" {
 			r.AddCookie(&http.Cookie{Name: "__Host-aba_session", Value: token})
 		}
-		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, r)
-		return w
+		return httpOverLoopback(t, server, r)
 	}
 	email := "new-code@example.test"
 	if w := request("POST", "auth/email-code", map[string]string{"email": email}, "", "", "https://different.invalid"); w.Code != 403 {
@@ -150,6 +152,133 @@ func TestEmailCodeAndOnboarding(t *testing.T) {
 		t.Fatal("closed password registration", w.Code)
 	}
 	activateSyntheticLegal(t, ctx, admin)
+	t.Run("password registration through HTTP and Mailpit", func(t *testing.T) {
+		const address = "http-registration@example.test"
+		const password = "Synthetic-Password-12345!"
+		fields := map[string]string{"email": address, "password": password, "display_name": "Synthetic HTTP Owner",
+			"legal_version": "synthetic-v1", "consent_version": "synthetic-v1"}
+		if w := request("POST", "auth/register", fields, "", "", cfg.Origin); w.Code != 202 {
+			t.Fatalf("register status=%d", w.Code)
+		}
+		message := mailMessage(address, "/verify-email#token=")
+		parts := regexp.MustCompile(`/verify-email#token=([A-Za-z0-9_-]+)`).FindStringSubmatch(message)
+		if len(parts) != 2 {
+			t.Fatal("verification token missing from test email")
+		}
+		if w := request("POST", "auth/verify-email", map[string]string{"token": parts[1]}, "", "", cfg.Origin); w.Code != 204 {
+			var same, tokenActive bool
+			_ = admin.QueryRow(ctx, `SELECT coalesce(bool_or(v.token_hash=$2),false),coalesce(bool_or(v.consumed_at IS NULL AND v.expires_at>now()),false) FROM platform.email_verification_tokens v JOIN platform.users u ON u.id=v.user_id WHERE u.email=$1`, address, auth.Hash(parts[1])).Scan(&same, &tokenActive)
+			t.Fatalf("verify status=%d token_length=%d hash_matches=%t active=%t body=%s", w.Code, len(parts[1]), same, tokenActive, w.Body.String())
+		}
+		w := request("POST", "auth/login", map[string]string{"email": address, "password": password}, "", "", cfg.Origin)
+		if w.Code != 200 {
+			t.Fatalf("login status=%d", w.Code)
+		}
+		cookies := func(w *httptest.ResponseRecorder) (session, csrf string) {
+			t.Helper()
+			for _, c := range w.Result().Cookies() {
+				switch c.Name {
+				case "__Host-aba_session":
+					session = c.Value
+				case "aba_csrf":
+					csrf = c.Value
+				}
+			}
+			if session == "" || csrf == "" {
+				t.Fatal("missing HTTP session or CSRF")
+			}
+			return
+		}
+		session, csrf := cookies(w)
+		if draft := request("PUT", "auth/onboarding", auth.OnboardingDraft{Description: "Synthetic HTTP Store", Status: "draft"}, session, csrf, cfg.Origin); draft.Code != 200 {
+			t.Fatalf("onboarding status=%d", draft.Code)
+		}
+		org := request("POST", "organizations/test", map[string]string{"name": "Synthetic HTTP Store"}, session, csrf, cfg.Origin)
+		var created struct{ ID string }
+		if org.Code != 201 || json.Unmarshal(org.Body.Bytes(), &created) != nil || created.ID == "" {
+			t.Fatalf("create test org status=%d", org.Code)
+		}
+		setup := request("POST", "auth/mfa", map[string]string{}, session, csrf, cfg.Origin)
+		var mfa struct {
+			Key      string
+			Recovery []string `json:"recovery_codes"`
+		}
+		if setup.Code != 200 || json.Unmarshal(setup.Body.Bytes(), &mfa) != nil || mfa.Key == "" {
+			t.Fatalf("MFA setup status=%d", setup.Code)
+		}
+		finish := request("POST", "auth/mfa", map[string]string{"code": syntheticCode(t, mfa.Key)}, session, csrf, cfg.Origin)
+		if finish.Code != 200 || json.Unmarshal(finish.Body.Bytes(), &mfa) != nil || len(mfa.Recovery) == 0 {
+			t.Fatalf("MFA verify status=%d", finish.Code)
+		}
+		w = request("POST", "auth/login", map[string]string{"email": address, "password": password, "factor": mfa.Recovery[0]}, "", "", cfg.Origin)
+		if w.Code != 200 {
+			t.Fatalf("MFA login status=%d", w.Code)
+		}
+		session, csrf = cookies(w)
+		key := bytes.Repeat([]byte{92}, 32)
+		proof := sha256.Sum256(config.TestPaymentProof(key))
+		if _, err := admin.Exec(ctx, "INSERT INTO platform.agent_payment_simulator(proof_hash) VALUES($1)", proof[:]); err != nil {
+			t.Fatal(err)
+		}
+		pay := httptest.NewServer(httpapi.WithTestPayments(handler, service, key))
+		defer pay.Close()
+		type body = map[string]any
+		prefix := "/api/v1/organizations/" + created.ID
+		call := func(path string, data body) *httptest.ResponseRecorder {
+			raw, _ := json.Marshal(data)
+			r := httptest.NewRequest("POST", prefix+path, bytes.NewReader(raw)).WithContext(ctx)
+			r.AddCookie(&http.Cookie{Name: "__Host-aba_session", Value: session})
+			r.Header.Set("X-CSRF-Token", csrf)
+			r.Header.Set("Origin", cfg.Origin)
+			r.Header.Set("Content-Type", "application/json")
+			return httpOverLoopback(t, pay, r)
+		}
+		expect := func(w *httptest.ResponseRecorder, status int, marker string) {
+			t.Helper()
+			if w.Code != status || !strings.Contains(w.Body.String(), marker) {
+				t.Fatalf("expected %d / %s; got %d %s", status, marker, w.Code, w.Body.String())
+			}
+		}
+		task := func() *httptest.ResponseRecorder {
+			return call("/agent-tasks", body{"agent_id": "finance", "action": "read", "idempotency_key": auth.UUID()})
+		}
+		order := body{"action": "invoice", "offer_version": "synthetic-v1", "request_key": auth.UUID(), "product_codes": []string{"FINANCE"}}
+		invoice := call("/agent-billing", order)
+		expect(invoice, 200, `"amount":299000`)
+		var state struct{ Invoices []struct{ ID string } }
+		if json.Unmarshal(invoice.Body.Bytes(), &state) != nil || len(state.Invoices) != 1 {
+			t.Fatal("missing invoice")
+		}
+		expect(call("/agent-billing", order), 200, state.Invoices[0].ID)
+		expect(task(), 403, "AGENT_ENTITLEMENT_REQUIRED")
+		event := func(kind string) body {
+			return body{"event_id": auth.UUID(), "kind": kind, "organization_id": created.ID,
+				"invoice_id": state.Invoices[0].ID, "currency": "RUB", "amount_kopecks": 299000}
+		}
+		postEvent := func(payload body) *httptest.ResponseRecorder {
+			raw, _ := json.Marshal(payload)
+			r := httptest.NewRequest("POST", "/api/v1/webhooks/test-agent-payments", bytes.NewReader(raw)).WithContext(ctx)
+			mac := hmac.New(sha256.New, key)
+			mac.Write(raw)
+			r.Header.Set("X-ABA-Payment-Signature", hex.EncodeToString(mac.Sum(nil)))
+			return httpOverLoopback(t, pay, r)
+		}
+		capture := event("capture")
+		expect(postEvent(capture), 200, `"applied":true`)
+		expect(postEvent(capture), 200, `"applied":false`)
+		expect(task(), 202, `"id"`)
+		expect(call("/agent-billing", body{"action": "renewal", "auto_renew": true}), 200, `"auto_renew":true`)
+		expect(call("/agent-billing", body{"action": "renewal", "auto_renew": false}), 200, `"auto_renew":false`)
+		refund := event("refund")
+		expect(postEvent(refund), 200, `"applied":true`)
+		expect(postEvent(refund), 200, `"applied":false`)
+		expect(task(), 403, "AGENT_ENTITLEMENT_REQUIRED")
+		t.Log("TCP HTTP registration → Mailpit verification → login → onboarding → org → invoice → capture/replay → access → cancel renewal → refund/replay → access revoked")
+
+	})
+	if os.Getenv("ABA032_HTTP_REGISTRATION_ONLY") == "1" {
+		return
+	}
 	type outcome struct {
 		id  string
 		err error

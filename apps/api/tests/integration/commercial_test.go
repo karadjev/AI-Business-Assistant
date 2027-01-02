@@ -74,6 +74,8 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 	channelConfig := config.Telegram{Enabled: true, Mode: "mock", Key: bytes.Repeat([]byte{79}, 32), Retention: 24 * time.Hour}
 	wa := config.WhatsApp{Key: bytes.Repeat([]byte{80}, 32)}
 	handler := httpapi.NewHandlerWithChannels(database, slog.New(slog.NewTextHandler(io.Discard, nil)), 5*time.Second, 65536, identity, ac, agent.Mock{}, channelConfig, wa)
+	server := httptest.NewServer(handler)
+	defer server.Close()
 	owner := seedStage23Owner(t, database, admin, ctx, identity, 839)
 	foreign := seedStage23Owner(t, database, admin, ctx, identity, 840)
 	org := owner.tenant.OrganizationID
@@ -89,8 +91,7 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 		r.Header.Set("Content-Type", "application/json")
 		r.Header.Set("X-CSRF-Token", actor.csrf)
 		r.AddCookie(&http.Cookie{Name: "aba_session", Value: actor.token})
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, r)
+		rec := httpOverLoopback(t, server, r)
 		return result{rec.Code, rec.Body.String()}
 	}
 	request := func(actor stage23Owner, method, path string, payload body) result {
@@ -328,7 +329,9 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 	if _, err = admin.Exec(ctx, "INSERT INTO platform.agent_payment_simulator(proof_hash) VALUES($1)", proof[:]); err != nil {
 		t.Fatal(err)
 	}
-	handler = httpapi.WithTestPayments(handler, identity, key)
+	server.Close()
+	server = httptest.NewServer(httpapi.WithTestPayments(handler, identity, key))
+	defer server.Close()
 	command := body{"action": "invoice", "offer_version": "synthetic-v1", "request_key": auth.UUID(), "product_codes": []string{"FINANCE"}}
 	bill := request(owner, "POST", "/agent-billing", command)
 	expect(bill, 200, `"amount":299000`)
@@ -348,8 +351,7 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 			mac.Write(raw)
 			r.Header.Set("X-ABA-Payment-Signature", hex.EncodeToString(mac.Sum(nil)))
 		}
-		rec := httptest.NewRecorder()
-		handler.ServeHTTP(rec, r)
+		rec := httpOverLoopback(t, server, r)
 		return result{rec.Code, rec.Body.String()}
 	}
 	event := func(kind string, amount int) body {
@@ -375,6 +377,7 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 	expect(callback(event("refund", 298000), true), 200, `"applied":true`)
 	expect(task("finance", "read", auth.UUID()), 403, "AGENT_ENTITLEMENT_REQUIRED")
 
+	t.Log("TCP HTTP simulator: signed capture, duplicate, refund and access revocation passed")
 	var cancelled int
 	for attempt := 0; attempt < 4 && cancelled == 0; attempt++ {
 		if _, err := worker.ProcessOne(ctx); err != nil {
@@ -386,6 +389,9 @@ func TestCommercialAdmissionIsolated(t *testing.T) {
 	}
 	if cancelled != 1 {
 		t.Fatalf("worker must cancel a queued task after refund: count=%d", cancelled)
+	}
+	if os.Getenv("ABA032_HTTP_BILLING_ONLY") == "1" {
+		return
 	}
 	renewal := request(owner, "POST", "/agent-billing", body{"action": "invoice", "offer_version": "synthetic-v1", "request_key": auth.UUID(), "product_codes": []string{"FINANCE"}})
 	expect(renewal, 200, "pending")

@@ -609,6 +609,9 @@ func (s Service) Send(ctx context.Context, t catalog.Tenant, id string, in SendI
 		return s.Get(finishCtx, t, id)
 	}
 	reply := "Проверил каталог. Выберите вариант и количество, затем подтвердите показанную заявку. До подтверждения сотрудником резерва нет."
+	if s.Config.ScopedFAQOnly && len(outcome.Cards) == 1 {
+		reply = "Цена и актуальный остаток указаны в карточке товара."
+	}
 	if len(outcome.Cards) == 0 {
 		reply = "Достоверных данных для ответа нет. Уточните SKU или обратитесь к сотруднику."
 	}
